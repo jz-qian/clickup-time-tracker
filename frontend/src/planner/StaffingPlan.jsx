@@ -77,7 +77,7 @@ function AssignPicker({ row, people, roles, onAssign, onClose }) {
 }
 
 function StaffingPlan() {
-  const { people, roles, projects, reload: reloadShared } = usePlanner()
+  const { people, roles, projects, reload: reloadShared, syncedAt } = usePlanner()
   const [data, setData] = useState(null)
   const [groupBy, setGroupBy] = useState("project")
   const [unit, setUnit] = useState("hours")
@@ -87,8 +87,9 @@ function StaffingPlan() {
 
   const load = () => plannerApi("/staffing").then(setData)
   useEffect(() => {
+    // Reload after each ClickUp sync, which also re-runs the allocation
     plannerApi("/staffing").then(setData).catch((err) => action.setError(err.message))
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [syncedAt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const plan = data?.working
   const peopleById = useMemo(() => Object.fromEntries(people.map((p) => [p.id, p])), [people])

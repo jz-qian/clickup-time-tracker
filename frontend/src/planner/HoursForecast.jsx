@@ -8,19 +8,21 @@ import {
 import { useAction } from "./plannerData.js"
 import { Notice, ProjectSelect, SubTabs, Tile } from "./ui.jsx"
 
+// Actual hours, reloaded whenever a ClickUp sync finishes
 function useActuals() {
+  const { syncedAt } = usePlanner()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const reload = () => plannerApi("/actuals").then(setData).catch((err) => setError(err.message))
   useEffect(() => {
     plannerApi("/actuals").then(setData).catch((err) => setError(err.message))
-  }, [])
+  }, [syncedAt])
   return { data, error, reload }
 }
 
 // 4.1 Actual hours table, with adjustment lines
 function ActualHours() {
-  const { projects, people } = usePlanner()
+  const { projects, people, syncedAt } = usePlanner()
   const { data, error, reload } = useActuals()
   const action = useAction()
   const [adj, setAdj] = useState({ project_id: "", person_id: "", week: "", hours: "", billable: true, reason: "" })
@@ -28,7 +30,7 @@ function ActualHours() {
 
   useEffect(() => {
     plannerApi("/adjustments").then(setAdjustments).catch(() => {})
-  }, [])
+  }, [syncedAt])
 
   const columns = [
     { key: "project", label: "Project ID · name", width: 220, format: (v, r) => <>{r.adjustment && <span className="tag adj" title="Admin adjustment line">adj</span>} {v}</>, value: (r) => r.project },
@@ -498,7 +500,7 @@ function ForecastCharts({ chart }) {
 }
 
 function Forecast({ projectId, setProjectId }) {
-  const { projects, roles, reload } = usePlanner()
+  const { projects, roles, reload, syncedAt } = usePlanner()
   const [result, setResult] = useState(null)
   const [settings, setSettings] = useState(null)
   const [chart, setChart] = useState(null)
@@ -515,7 +517,7 @@ function Forecast({ projectId, setProjectId }) {
     if (!projectId) return
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load(projectId).catch((err) => action.setError(err.message))
-  }, [projectId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, syncedAt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const preview = (next) => {
     setSettings(next)

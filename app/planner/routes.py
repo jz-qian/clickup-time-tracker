@@ -45,9 +45,12 @@ def _project_or_404(project_id):
 
 @router.get("/overview")
 def overview():
+    # Opening the admin pages syncs by itself when the data is stale
+    sync.sync_if_stale()
     return {
         "last_sync_at": db.get_setting("last_sync_at"),
-        "sync_interval_minutes": db.get_setting("sync_interval_minutes", sync.DEFAULT_SYNC_INTERVAL_MINUTES),
+        "sync_running": sync.is_running(),
+        "sync_interval_minutes": sync.interval_minutes(),
         "sync_log": db.query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 20"),
         "checks": actuals.data_checks(),
         "role_suggestions": actuals.role_suggestions(),

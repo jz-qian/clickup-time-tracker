@@ -104,7 +104,10 @@ async def clickup_webhook(request: Request):
     if not verify_webhook_signature(body, request.headers.get("X-Signature")):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
-    recorded = record_deadline_changes(await request.json())
+    payload = await request.json()
+    recorded = record_deadline_changes(payload)
     if recorded:
         archive_dashboard_cache.refresh_in_background()
+    # New tracked time or task changes: refresh the admin planner's data
+    planner_sync.handle_webhook(payload)
     return {"recorded": recorded}

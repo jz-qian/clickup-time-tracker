@@ -3,12 +3,15 @@ ClickUp sync (spec Step 1): pulls every workspace member and time entry,
 keeps the raw entries, and creates people and client records for anything
 new. Never touches anything the admin typed (roles, projects, settings).
 
-Runs on demand and on a schedule (setting `sync_interval_minutes`, default
-60). After each sync, every applied forecast is re-run and the staffing plan
+Runs by itself, so nobody has to press a button:
+  - when the backend starts, then every `sync_interval_minutes` (default 15);
+  - when an admin opens the admin pages and the last sync is older than that;
+  - when ClickUp's webhook reports tracked time or task changes.
+After each sync, every applied forecast is re-run and the staffing plan
 allocation is rebuilt (spec 5.6), with a log line of what changed.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 import os
 import threading
@@ -19,13 +22,30 @@ from app.planner import db
 logger = logging.getLogger(__name__)
 
 HIDDEN_FOLDER_NAME = "hidden"
-DEFAULT_SYNC_INTERVAL_MINUTES = 60
+DEFAULT_SYNC_INTERVAL_MINUTES = 15
 
 # Functions run after every sync (registered by the forecast and staffing
 # modules, which import this one)
 after_sync_hooks = []
 
 _sync_lock = threading.Lock()
+_rerun_requested = threading.Event()
+
+# ClickUp webhook events that can change hours, projects or people
+SYNC_EVENTS = {
+    "taskTimeTrackedUpdated",
+    "taskCreated",
+    "taskUpdated",
+    "taskDeleted",
+    "taskMoved",
+    "taskAssigneeUpdated",
+    "listCreated",
+    "listUpdated",
+    "listDeleted",
+    "folderCreated",
+    "folderUpdated",
+    "folderDeleted",
+}
 
 
 def log(message):
@@ -138,6 +158,7 @@ def run_sync():
         return {"skipped": "A sync is already running."}
 
     try:
+        db.set_setting("last_sync_attempt_at", datetime.now().isoformat(timespec="seconds"))
         members = clickup.normalize_workspace_members(clickup.get_workspace_members())
         raw_entries = clickup.get_time_entries().get("data", [])
         counts = store_sync(members, raw_entries)
@@ -162,9 +183,60 @@ def run_sync():
         _sync_lock.release()
 
 
+def interval_minutes():
+    return db.get_setting("sync_interval_minutes", DEFAULT_SYNC_INTERVAL_MINUTES) or 0
+
+
+def is_running():
+    return _sync_lock.locked()
+
+
+def _background_sync():
+    # Keep going while syncs were asked for during the last one
+    while True:
+        _rerun_requested.clear()
+        try:
+            result = run_sync()
+        except Exception:
+            logger.exception("Background ClickUp sync failed")
+            return
+        if "skipped" in result or not _rerun_requested.is_set():
+            return
+
+
+def sync_in_background():
+    """Start a sync without waiting. If one is running, run once more after it."""
+    if is_running():
+        _rerun_requested.set()
+        return False
+    threading.Thread(target=_background_sync, daemon=True).start()
+    return True
+
+
+def sync_if_stale():
+    """Sync in the background when the data is older than the sync interval."""
+    minutes = interval_minutes()
+    if minutes <= 0 or is_running() or os.getenv("PLANNER_AUTO_SYNC", "1") == "0" or not clickup.token:
+        return False
+    # Wait a full interval after any attempt, so a failing sync isn't retried every minute
+    last = max(filter(None, [db.get_setting("last_sync_at"), db.get_setting("last_sync_attempt_at")]), default=None)
+    if last and datetime.now() - datetime.fromisoformat(last) < timedelta(minutes=minutes):
+        return False
+    return sync_in_background()
+
+
+def handle_webhook(payload):
+    """A ClickUp webhook event: sync if it could change the planner's data."""
+    if payload.get("event") not in SYNC_EVENTS or os.getenv("PLANNER_AUTO_SYNC", "1") == "0":
+        return False
+    sync_in_background()
+    return True
+
+
 def _schedule_loop(stop):
+    # First sync right after startup, then every interval
     while not stop.is_set():
-        minutes = db.get_setting("sync_interval_minutes", DEFAULT_SYNC_INTERVAL_MINUTES) or 0
+        minutes = interval_minutes()
         if minutes > 0:
             try:
                 run_sync()

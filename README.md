@@ -87,7 +87,13 @@ Notes:
 
 The admin site has four numbered tabs modelled on the Project Staffing Planner (F180), built to the *Time Tracking Admin: Forecasting & Hours Breakdown* spec. The Time Tracking tab (the admin home) also starts with a **Needs attention** panel.
 
-- **Needs attention** (spec 1.5): **Sync with ClickUp now**, the sync schedule (every 60 minutes by default; 0 turns it off), and a list of what needs fixing:
+- **Automatic ClickUp sync.** Nobody has to press a button. The backend syncs:
+  - when it starts, and then every 15 minutes (changeable on the admin home; 0 turns it off)
+  - whenever an admin opens the admin pages and the data is older than that
+  - right away when ClickUp's webhook reports tracked time or task changes
+
+  Open admin pages refresh themselves when a sync finishes. The webhook needs a public address for the backend and `CLICKUP_WEBHOOK_SECRET`; on localhost, the schedule and page-open syncs cover it.
+- **Needs attention** (spec 1.5): when the last sync ran, the sync interval, an optional **Sync now** link, and a list of what needs fixing:
   - people with hours but no role
   - ClickUp Lists with hours but no project record
   - hours outside a project's dates

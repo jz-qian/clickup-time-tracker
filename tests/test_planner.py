@@ -277,3 +277,61 @@ def test_spread_follows_curve():
     hours = spread(100, shape_curve("front"), 10)
     assert round(sum(hours)) == 100
     assert hours[1] > hours[-2]  # front-loaded
+
+
+def test_automatic_sync_triggers(client, monkeypatch):
+    import threading
+    from app.planner import db, sync
+
+    calls = []
+    release = threading.Event()
+
+    def fake_run_sync():
+        with sync._sync_lock:
+            calls.append(1)
+            release.wait(2)
+            db.set_setting("last_sync_at", datetime.now().isoformat(timespec="seconds"))
+        return {"entries": 0}
+
+    monkeypatch.setenv("PLANNER_AUTO_SYNC", "1")
+    monkeypatch.setattr(sync, "run_sync", fake_run_sync)
+
+    # Never synced: opening the admin pages starts a sync by itself
+    release.set()
+    assert ok(client.get("/planner/overview"))["sync_interval_minutes"] == 15
+    for _ in range(200):
+        if calls and not sync.is_running():
+            break
+        threading.Event().wait(0.01)
+    assert len(calls) == 1
+
+    # Fresh data: no new sync
+    ok(client.get("/planner/overview"))
+    threading.Event().wait(0.1)
+    assert len(calls) == 1
+
+    # A ClickUp time-tracking webhook syncs; unrelated events don't
+    assert sync.handle_webhook({"event": "taskTimeTrackedUpdated"}) is True
+    assert sync.handle_webhook({"event": "taskCommentPosted"}) is False
+    for _ in range(200):
+        if len(calls) == 2 and not sync.is_running():
+            break
+        threading.Event().wait(0.01)
+    assert len(calls) == 2
+
+    # A request during a running sync queues exactly one more pass
+    release.clear()
+    sync.sync_in_background()
+    for _ in range(200):
+        if sync.is_running():
+            break
+        threading.Event().wait(0.01)
+    assert sync.sync_in_background() is False
+    assert sync.sync_in_background() is False
+    release.set()
+    for _ in range(300):
+        if len(calls) == 4 and not sync.is_running():
+            break
+        threading.Event().wait(0.01)
+    threading.Event().wait(0.1)
+    assert len(calls) == 4
