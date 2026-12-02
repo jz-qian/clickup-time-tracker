@@ -5,6 +5,22 @@ import TeamCapacity from "./TeamCapacity.jsx"
 import TimeBreakdown from "./TimeBreakdown.jsx"
 import { formatDuration } from "./timeFormat.js"
 import { loadArchiveDashboard } from "./archiveDashboardData.js"
+import HoursForecast from "./planner/HoursForecast.jsx"
+import NeedsAttention from "./planner/NeedsAttention.jsx"
+import PlannerProvider from "./planner/PlannerProvider.jsx"
+import Projects from "./planner/Projects.jsx"
+import ResourceLibrary from "./planner/ResourceLibrary.jsx"
+import StaffingPlan from "./planner/StaffingPlan.jsx"
+import "./planner/planner.css"
+
+// Admin planner sections (Time Tracking Admin spec), numbered like the
+// Project Staffing Planner's tabs
+const PLANNER_TABS = [
+  { id: "resources", no: "1", label: "Resource Library" },
+  { id: "projects", no: "2", label: "Projects & Baseline" },
+  { id: "hours", no: "3", label: "Hours & Forecast" },
+  { id: "staffing", no: "4", label: "Staffing Plan" },
+]
 
 const WEEKLY_HOURS_PER_PERSON = 40
 const BILLABLE_TARGET_RATIO = 0.8
@@ -77,6 +93,7 @@ function AdminApp({ onSignOut }) {
   const [userFilter, setUserFilter] = useState("all")
 
   const [activeTab, setActiveTab] = useState("time")
+  const [openProjectId, setOpenProjectId] = useState(null)
   const [teamSize, setTeamSize] = useState(() => {
     if (typeof window === "undefined") {
       return 0
@@ -398,6 +415,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
   // --------------------------------------------------
 
   return (
+    <PlannerProvider>
     <div className="dashboard">
       <header className="dashboard-header">
         <div className="dashboard-heading">
@@ -444,7 +462,27 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
         >
           Team Capacity
         </button>
+        {PLANNER_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            className={activeTab === tab.id ? "tab-button active planner-tab" : "tab-button planner-tab"}
+            aria-current={activeTab === tab.id ? "page" : undefined}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            <span className="planner-tab-no">{tab.no}</span>
+            {tab.label}
+          </button>
+        ))}
       </nav>
+
+      {PLANNER_TABS.some((tab) => tab.id === activeTab) && (
+        <div className="planner planner-shell">
+          {activeTab === "resources" && <ResourceLibrary />}
+          {activeTab === "projects" && <Projects openProjectId={openProjectId} onOpenProject={setOpenProjectId} />}
+          {activeTab === "hours" && <HoursForecast />}
+          {activeTab === "staffing" && <StaffingPlan />}
+        </div>
+      )}
 
       {activeTab === "archive" && <ArchiveDashboard />}
 
@@ -457,6 +495,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
 
       {activeTab === "time" && (
       <>
+      <NeedsAttention onGo={setActiveTab} />
       <section className="summary-grid" aria-label="Time summary">
         <div className="summary-card">
           <p className="summary-label">Total Time</p>
@@ -689,6 +728,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
       </>
       )}
     </div>
+    </PlannerProvider>
   )
 }
 

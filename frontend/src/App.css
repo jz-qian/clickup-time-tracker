@@ -1701,3 +1701,17 @@ td:first-child {
 #ai-task-description {
   width: 100%;
 }
+
+/* Numbered admin planner tabs, after the Project Staffing Planner */
+.planner-tab-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: #0e6a76;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}

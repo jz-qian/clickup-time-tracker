@@ -2,6 +2,7 @@
   "name": "clickup-timetracker",
   "private": true,
   "scripts": {
-    "dev": "npm --prefix frontend run dev"
+    "dev": "npm --prefix frontend run dev",
+    "setup": "bash scripts/setup.sh"
   }
 }

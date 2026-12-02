@@ -18,18 +18,25 @@ from app.clickup import (
 from app.ai_routes import router as ai_router
 from app.team_routes import router as team_router
 from app.member_routes import router as member_router
+from app.planner import sync as planner_sync
+from app.planner.routes import router as planner_router
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     archive_dashboard_cache.refresh_in_background()
+    # Scheduled ClickUp sync for the admin planner
+    stop_sync = planner_sync.start_schedule()
     yield
+    if stop_sync:
+        stop_sync.set()
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(ai_router)
 app.include_router(team_router)
 app.include_router(member_router)
+app.include_router(planner_router)
 
 
 app.add_middleware(
@@ -97,7 +104,10 @@ async def clickup_webhook(request: Request):
     if not verify_webhook_signature(body, request.headers.get("X-Signature")):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
-    recorded = record_deadline_changes(await request.json())
+    payload = await request.json()
+    recorded = record_deadline_changes(payload)
     if recorded:
         archive_dashboard_cache.refresh_in_background()
+    # New tracked time or task changes: refresh the admin planner's data
+    planner_sync.handle_webhook(payload)
     return {"recorded": recorded}
