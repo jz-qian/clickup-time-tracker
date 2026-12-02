@@ -4,6 +4,26 @@ This repository provides a ClickUp time-tracker frontend (Vite + React) and a Fa
 
 ## Quick setup (development)
 
+The fastest way, on macOS (Apple Silicon M1/M2/M3/M4 or Intel), Linux or WSL:
+
+```bash
+./scripts/setup.sh      # or: npm run setup
+```
+
+It checks your tools, creates `.venv`, and installs the backend and frontend dependencies. Then start the backend and frontend as shown in steps 1 and 2 below.
+
+### Apple Silicon (M1/M2/M3/M4) Macs
+
+Everything in this project runs natively on Apple Silicon. Nothing needs Rosetta or an Intel build. If the project was set up on an Intel Mac first, or with Intel tools, check these things:
+
+- **Use Apple Silicon Homebrew.** It installs to `/opt/homebrew`; the Intel one is in `/usr/local`. Install Node and Python with it: `brew install node python`.
+- **Check that Node and Python are native.** `node -p process.arch` must print `arm64` and `python3 -c "import platform; print(platform.machine())"` must print `arm64`. If either prints `x64`/`x86_64`, it's an Intel build running under Rosetta: put `/opt/homebrew/bin` first on your `PATH` (for example `eval "$(/opt/homebrew/bin/brew shellenv)"` in `~/.zprofile`) and open a new terminal.
+- **Don't run Terminal under Rosetta.** In Finder, Get Info on Terminal (or iTerm) and make sure "Open using Rosetta" is off. `uname -m` should print `arm64`.
+- **Rebuild anything copied from an Intel Mac.** `.venv` and `frontend/node_modules` contain chip-specific files. Delete them and reinstall (`./scripts/setup.sh` does this automatically). An error like `Cannot find module @rolldown/binding-darwin-arm64` means `frontend/node_modules` was installed on, or for, an Intel machine.
+- `frontend/package-lock.json` lists the native build for every platform (Apple Silicon, Intel, Linux, Windows), so `npm ci` picks the right one on each machine. Commit it when it changes.
+
+### Manual setup
+
 Prerequisites
 
 - Python 3.10+ (3.11 recommended)
