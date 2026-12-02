@@ -83,6 +83,79 @@ Notes:
 - Every block is a real ClickUp time entry on the chosen task, logged for that member, so it counts in ClickUp and on the admin dashboard (reload the admin page to see new time). The calendar reads the member's time entries back from ClickUp, so time logged in ClickUp directly shows up too; timers still running in ClickUp show up to now and are stopped or edited in ClickUp. Logging time for other people needs `CLICKUP_API_TOKEN` to belong to a ClickUp Workspace Owner or Admin.
 - The thin green bar on the right edge of the calendar shows when the computer was in use: it stays green the whole time the app is open in a tab, focused or not. In Chrome or Edge, the app asks on the first click to use the browser's Idle Detection API (also available from **Track the whole computer**); once allowed, the bar pauses after 10 minutes with no activity anywhere on the computer, with those idle 10 minutes cut off, and stops right away when the screen locks. A closed tab or sleeping computer records nothing. Activity is stored in that browser's `localStorage` for 30 days.
 
+## Admin planner (forecasting, hours breakdown and staffing)
+
+The admin site has four numbered tabs modelled on the Project Staffing Planner (F180), built to the *Time Tracking Admin: Forecasting & Hours Breakdown* spec. The Time Tracking tab (the admin home) also starts with a **Needs attention** panel.
+
+- **Needs attention** (spec 1.5): **Sync with ClickUp now**, the sync schedule (every 60 minutes by default; 0 turns it off), and a list of what needs fixing:
+  - people with hours but no role
+  - ClickUp Lists with hours but no project record
+  - hours outside a project's dates
+  - inactive people with recent hours
+
+  After every sync, applied forecasts are re-run and the staffing allocation is rebuilt; a line in the sync log says what changed.
+- **1 Resource Library**
+  - **Roles**: name, code, group levels 1–3.
+  - **People**: one per ClickUp user, with:
+    - a main role with effective dates, so old hours stay on the old role
+    - "also can do" roles, status, core member, employee or contractor
+    - hours per week and a home project
+  - **Project types**: add, rename and merge; each shows how many history projects it's built from.
+  - **Clients & legacy data**:
+    - a cutover date per client
+    - linking a legacy Space to its Folder client
+    - "Create history project from dates"
+    - legacy team List → role mapping, which drives role suggestions
+- **2 Projects & Baseline**
+  - The project library, with forecast finish, FAC, variance and average/peak FTE.
+  - "Set up" for ClickUp campaigns that have no project record yet.
+  - Buttons: Won → Existing and Move to prospective.
+  - Per project:
+    - **Project**: the record.
+    - **Baseline**: build from the project type, the client's past campaigns, past projects picked by hand, estimate by role (standard S-curve, front-loaded, back-loaded and flat shapes) or a Role/Week/Hours spreadsheet; preview, then replace all or only those roles; edit any week or role total.
+    - **Budget**: original, approved, current and pending hours per role.
+    - **Change orders**: with CSV download/upload.
+- **3 Hours & Forecast**
+  - **Actual hours**: project × role × person × week, billable and non-billable. Sort, filter, resize, export, and adjustment lines.
+  - **Drill-down**: project → group → role → person by week, in hours or FTE.
+  - **Manhour report**:
+    - pick the fields and drag columns to reorder them
+    - group by project, role or group level
+    - export to CSV, print or save as PDF, and save as a favorite
+  - **Forecast & charts**:
+    - methods: remaining budget, typed hours to go, or the staffing plan
+    - leave roles out of the forecast
+    - Apply forecast, Back to original plan and Re-forecast all
+    - weekly and cumulative charts of baseline, actual and forecast
+- **4 Staffing Plan**
+  - Settings.
+  - Run allocation, Save as staffing plan, and Re-run with minimum changes.
+  - Tiles: coverage, unfilled, idle, standby and re-mobilizations.
+  - A **What to do** list, with **Approve take-over** buttons for core people who are free.
+  - The week-by-week grid:
+    - hand-typed cells are outlined and kept fixed
+    - **Assign** on unfilled rows
+    - cells over a person's weekly hours turn red
+  - Plan vs forecast, with manual hours to go per role.
+  - CSV export and re-import.
+
+All of this is stored in SQLite at `data/planner.db` (gitignored; set `PLANNER_DB_PATH` to move it). SQLite is built into Python, so nothing extra is installed. ClickUp stays the source of truth for hours: the sync replaces the raw entries each time, and corrections are kept apart as adjustment lines.
+
+Notes:
+
+- Admin pages are behind the same browser-side admin password as the rest of the admin site, so the `/planner` API isn't access-controlled on its own. Keep the backend on a trusted network until real logins exist.
+- On a serverless host such as Vercel, `data/` isn't kept between requests. The planner needs a backend with a persistent disk, or a database server, there.
+- Set `PLANNER_AUTO_SYNC=0` to turn off the background ClickUp sync, for example while testing.
+
+## Tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+`tests/test_planner.py` drives the planner end to end with fake ClickUp data. It covers the sync, roles with effective dates, baselines from history, budgets and change orders, forecasts, staffing, legacy history ranges and adjustment lines.
+
 ## How the app fetches data
 
 - The frontend requests spaces from `GET /spaces` on the backend.
