@@ -33,6 +33,8 @@ Prerequisites
 1) Backend (FastAPI)
 
 ```bash
+# Check that python3 is 3.10 or newer; use a versioned executable if needed
+python3 --version
 # create a project-local virtual environment
 python3 -m venv .venv
 source .venv/bin/activate

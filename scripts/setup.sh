@@ -41,17 +41,38 @@ note "Node $(node --version) ($node_arch)"
 # --- Python ------------------------------------------------------------
 PYTHON="${PYTHON:-python3}"
 command -v "$PYTHON" >/dev/null || fail "python3 is not installed. Install Python 3.10+ (e.g. 'brew install python')."
+py_version="$("$PYTHON" -c 'import sys; print(sys.version_info.major, sys.version_info.minor)')"
+read -r py_major py_minor <<< "$py_version"
+if [ "$py_major" -ne 3 ] || [ "$py_minor" -lt 10 ]; then
+  for candidate in python3.15 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    if command -v "$candidate" >/dev/null; then
+      candidate_version="$("$candidate" -c 'import sys; print(sys.version_info.major, sys.version_info.minor)')"
+      read -r candidate_major candidate_minor <<< "$candidate_version"
+      if [ "$candidate_major" -eq 3 ] && [ "$candidate_minor" -ge 10 ]; then
+        PYTHON="$candidate"
+        py_major="$candidate_major"
+        py_minor="$candidate_minor"
+        break
+      fi
+    fi
+  done
+fi
+if [ "$py_major" -ne 3 ] || [ "$py_minor" -lt 10 ]; then
+  fail "Python 3.10+ is required; found $("$PYTHON" --version 2>&1). Set PYTHON to an installed Python 3.10+ executable."
+fi
 py_arch="$("$PYTHON" -c 'import platform; print(platform.machine())')"
 if [ "$py_arch" != "$machine" ]; then
   fail "$PYTHON is built for $py_arch, but this machine is $machine. Install a native Python (on Apple Silicon: /opt/homebrew/bin/python3) and run this again."
 fi
 note "Python $("$PYTHON" --version 2>&1 | cut -d' ' -f2) ($py_arch)"
 
-# Recreate .venv if it was made for another chip or a missing Python
+# Recreate .venv if it was made for another chip, an unsupported version, or a missing Python
 if [ -x .venv/bin/python ]; then
   venv_arch="$(.venv/bin/python -c 'import platform; print(platform.machine())' 2>/dev/null || echo broken)"
-  if [ "$venv_arch" != "$machine" ]; then
-    note "Removing .venv (built for $venv_arch)"
+  venv_version="$(.venv/bin/python -c 'import sys; print(sys.version_info.major, sys.version_info.minor)' 2>/dev/null || echo '0 0')"
+  read -r venv_major venv_minor <<< "$venv_version"
+  if [ "$venv_arch" != "$machine" ] || [ "$venv_major" -ne 3 ] || [ "$venv_minor" -lt 10 ]; then
+    note "Removing .venv (Python $venv_major.$venv_minor, $venv_arch)"
     rm -rf .venv
   fi
 fi

@@ -4,9 +4,7 @@ Team member sign-in and the signed-in member's own data.
 A member signs in with their ClickUp name. The first time, they choose a
 password; after that they sign in with it. Each name maps to one ClickUp
 workspace member, so the rest of the app can pull that person's ClickUp
-data: the tasks assigned to them, their up/down/dash answer for the admin
-capacity view, and the time they track on their day calendar. Members can
-also mark their assigned tasks complete in ClickUp from here.
+data: the tasks assigned to them, and the time they track on their day calendar. Members can also mark their assigned tasks complete in ClickUp from here.
 
 Tracked time is stored in ClickUp as time entries on the chosen task, so it
 shows up everywhere ClickUp time does, including the admin dashboard.
