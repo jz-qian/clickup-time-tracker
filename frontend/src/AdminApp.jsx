@@ -12,6 +12,7 @@ import Projects from "./planner/Projects.jsx"
 import ResourceLibrary from "./planner/ResourceLibrary.jsx"
 import StaffingPlan from "./planner/StaffingPlan.jsx"
 import "./planner/planner.css"
+import { API_URL } from "./api.js"
 
 // Admin planner sections (Time Tracking Admin spec), numbered like the
 // Project Staffing Planner's tabs
@@ -273,7 +274,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
   ).size
 
     useEffect(() => {
-      fetch("http://127.0.0.1:8000/spaces")
+      fetch(`${API_URL}/spaces`)
         .then((response) => {
           if (!response.ok) {
             throw new Error("Could not retrieve Spaces")
@@ -303,7 +304,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
         const results = await Promise.all(
           spaces.map(async (space) => {
             const response = await fetch(
-              `http://127.0.0.1:8000/spaces/${space.id}/lists`
+              `${API_URL}/spaces/${space.id}/lists`
             )
 
             if (!response.ok) {
@@ -350,7 +351,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
         const results = await Promise.all(
           lists.map((list) =>
             fetch(
-              `http://127.0.0.1:8000/lists/${list.id}/tasks`
+              `${API_URL}/lists/${list.id}/tasks`
             ).then((response) => {
               if (!response.ok) {
                 throw new Error("Could not retrieve tasks")
@@ -392,7 +393,7 @@ const entriesWithParents = filteredTimeEntries.map((entry) => {
     const fetchTimeEntries = async () => {
       try {
         const response = await fetch(
-          "http://127.0.0.1:8000/time-entries"
+          `${API_URL}/time-entries`
         )
 
         if (!response.ok) {

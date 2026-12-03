@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { fromISODate, mondayOf } from "./calendarUtils.js"
+import { API_URL } from "./api.js"
 
 const PREFERENCE_LABELS = {
   up: "↑ Open to more",
@@ -20,7 +21,7 @@ function TeamCapacity() {
 
   useEffect(() => {
     // This week is the admin's local Monday-to-Sunday week
-    fetch(`http://127.0.0.1:8000/admin/team-capacity?week_start=${mondayOf(new Date())}`)
+    fetch(`${API_URL}/admin/team-capacity?week_start=${mondayOf(new Date())}`)
       .then((response) => {
         if (!response.ok) {
           throw new Error("Could not retrieve team capacity")
