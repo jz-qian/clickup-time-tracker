@@ -8,9 +8,8 @@ Runs by itself, so nobody has to press a button:
   - when the backend starts, then every `sync_interval_minutes` (default 15);
   - when an admin opens the admin pages and the last sync is older than that;
   - when ClickUp's webhook reports tracked time or task changes.
-After each sync, every applied forecast is re-run, the staffing plan
-allocation is rebuilt (spec 5.6) and the archived clients summary is
-rebuilt, with a log line of what changed.
+After each sync, every applied forecast is re-run (spec 5.6) and the
+archived clients summary is rebuilt, with a log line of what changed.
 
 On a serverless host (Vercel) background threads stop between requests,
 so there's no schedule there: a stale page-open syncs inside the request.
@@ -31,8 +30,8 @@ logger = logging.getLogger(__name__)
 HIDDEN_FOLDER_NAME = "hidden"
 DEFAULT_SYNC_INTERVAL_MINUTES = 15
 
-# Functions run after every sync (registered by the forecast and staffing
-# modules, which import this one)
+# Functions run after every sync (registered by the forecast module,
+# which imports this one)
 after_sync_hooks = []
 
 _sync_lock = threading.Lock()

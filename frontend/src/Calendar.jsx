@@ -86,6 +86,9 @@ function Calendar({ token, tasks = [], onUnauthorized }) {
   const [loadError, setLoadError] = useState(null)
   // The entry open in the popover ({ block, pointX }), or null
   const [editing, setEditing] = useState(null)
+  // Times typed in the open popover, so the entry moves on the calendar
+  // as they change: { session, start, end }
+  const [liveTimes, setLiveTimes] = useState(null)
   // The last deleted entry, offered for undo
   const [deleted, setDeleted] = useState(null)
   const calendarRef = useRef(null)
@@ -234,14 +237,24 @@ function Calendar({ token, tasks = [], onUnauthorized }) {
     [editingId]
   )
   const closeEditor = useCallback(() => setEditing(null), [])
+  const editingSession = editing ? `${editingId}-${editing.block.start}` : null
+  const onTimesChange = useCallback(
+    (times) => setLiveTimes({ session: editingSession, ...times }),
+    [editingSession]
+  )
+  const live = liveTimes && liveTimes.session === editingSession ? liveTimes : null
 
   // Running timers stretch to now. A new entry rides along as an
   // invisible draft, only so the popover has something to point at.
   const shownBlocks = [
-    ...blocks.map((block) =>
-      block.running ? { ...block, end: Math.max(now, block.start + MINUTE) } : block
-    ),
-    ...(editing && !editing.block.id ? [{ ...editing.block, id: DRAFT_ID }] : []),
+    ...blocks.map((block) => {
+      if (block.running) return { ...block, end: Math.max(now, block.start + MINUTE) }
+      if (live && editing?.block.id === block.id) return { ...block, start: live.start, end: live.end }
+      return block
+    }),
+    ...(editing && !editing.block.id
+      ? [{ ...editing.block, ...(live && { start: live.start, end: live.end }), id: DRAFT_ID }]
+      : []),
   ]
 
   return (
@@ -355,7 +368,7 @@ function Calendar({ token, tasks = [], onUnauthorized }) {
 
       {editing && (
         <TimeBlockPopover
-          key={`${editingId}-${editing.block.start}`}
+          key={editingSession}
           block={editing.block}
           getAnchor={getAnchor}
           pointX={editing.pointX}
@@ -363,6 +376,8 @@ function Calendar({ token, tasks = [], onUnauthorized }) {
           onSave={saveBlock}
           onDelete={deleteBlock}
           onClose={closeEditor}
+          onTimesChange={onTimesChange}
+          anchorKey={live ? `${live.start}-${live.end}` : ""}
         />
       )}
 

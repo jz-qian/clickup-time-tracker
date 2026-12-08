@@ -20,7 +20,6 @@ from app.clickup import (
     record_deadline_changes,
 )
 from app.ai_routes import router as ai_router
-from app.team_routes import router as team_router
 from app.member_routes import router as member_router
 from app.admin.routes import router as admin_router
 from app.planner import sync as planner_sync
@@ -61,7 +60,6 @@ async def strip_api_prefix(request: Request, call_next):
 
 
 app.include_router(ai_router)
-app.include_router(team_router)
 app.include_router(member_router)
 app.include_router(admin_router)
 app.include_router(planner_router)

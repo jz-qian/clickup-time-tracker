@@ -2,134 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { apiFetch } from "./api.js"
 import AppBar from "./AppBar.jsx"
 import Calendar from "./Calendar.jsx"
-import { fromISODate, mondayOf } from "./calendarUtils.js"
 import { useLiveRefresh } from "./liveRefresh.js"
-
-const PREFERENCE_OPTIONS = [
-  { value: "up", symbol: "↑", label: "Open to more hours" },
-  { value: "same", symbol: "–", label: "Happy as is" },
-  { value: "down", symbol: "↓", label: "Less hours" },
-]
-
-const SYMBOLS = Object.fromEntries(
-  PREFERENCE_OPTIONS.map((option) => [option.value, option.symbol])
-)
-
-function shortDate(isoDate) {
-  return fromISODate(isoDate).toLocaleDateString([], { month: "short", day: "numeric" })
-}
-
-// "Want more tasks?", asked once a week (Monday to Sunday). This week's
-// answer feeds the admin page's Team Capacity view, and earlier weeks
-// show underneath so the answers can be followed week to week.
-function AvailabilityCard({ token, onUnauthorized }) {
-  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()))
-  const [current, setCurrent] = useState(null)
-  const [history, setHistory] = useState([])
-  const [saving, setSaving] = useState(null)
-  const [error, setError] = useState(null)
-
-  const load = useCallback(() => {
-    // A new week starts a new question, even on a page left open
-    const week = mondayOf(new Date())
-    apiFetch(`/me/availability?week_start=${week}`, { token })
-      .then((data) => {
-        setWeekStart(week)
-        setCurrent(data.current)
-        setHistory(data.history)
-        setError(null)
-      })
-      .catch((requestError) => {
-        if (requestError.status === 401) onUnauthorized()
-        setError(requestError.message)
-      })
-  }, [token, onUnauthorized])
-
-  useEffect(load, [load])
-  useLiveRefresh(load)
-
-  const choose = async (preference) => {
-    setSaving(preference)
-    setError(null)
-    try {
-      const data = await apiFetch("/me/availability", {
-        token,
-        method: "POST",
-        body: { preference, week_start: weekStart },
-      })
-      setCurrent(data.current)
-      setHistory(data.history)
-    } catch (requestError) {
-      if (requestError.status === 401) onUnauthorized()
-      setError(requestError.message)
-    } finally {
-      setSaving(null)
-    }
-  }
-
-  // Earlier weeks, oldest first, not counting this one
-  const pastWeeks = history.filter((week) => week.week_start !== weekStart)
-  const answered = Boolean(current)
-
-  return (
-    <section
-      className={answered ? "member-card panel" : "member-card panel unanswered"}
-      aria-labelledby="availability-title"
-    >
-      <p className="section-kicker">WEEK OF {shortDate(weekStart).toUpperCase()}</p>
-      <h2 id="availability-title">Want more tasks?</h2>
-
-      <div className="availability-buttons" role="group" aria-label="Want more tasks this week?">
-        {PREFERENCE_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            className={`availability-button availability-${option.value}`}
-            aria-pressed={current?.preference === option.value}
-            aria-label={option.label}
-            title={option.label}
-            disabled={saving !== null}
-            onClick={() => choose(option.value)}
-          >
-            {option.symbol}
-          </button>
-        ))}
-      </div>
-
-      <p className="member-card-note">
-        {error
-          ? error
-          : answered
-            ? `${PREFERENCE_OPTIONS.find((option) => option.value === current.preference)?.label ?? current.preference} this week. You can change it until Sunday.`
-            : "You haven't answered for this week yet."}
-      </p>
-
-      {pastWeeks.length > 0 && (
-        <div className="availability-history">
-          <p className="availability-history-label">Earlier weeks</p>
-          <ol className="availability-history-list">
-            {pastWeeks.map((week) => (
-              <li
-                key={week.week_start}
-                className={
-                  week.preference ? `availability-${week.preference}` : "availability-none"
-                }
-                title={`Week of ${shortDate(week.week_start)}: ${
-                  PREFERENCE_OPTIONS.find((option) => option.value === week.preference)
-                    ?.label ?? "no answer"
-                }`}
-              >
-                <span className="availability-history-symbol" aria-hidden="true">
-                  {SYMBOLS[week.preference] ?? "·"}
-                </span>
-                <span className="availability-history-week">{shortDate(week.week_start)}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-    </section>
-  )
-}
 
 // The ClickUp tasks assigned to this member, oldest first. Ticking one
 // marks it complete in ClickUp; it stays here, crossed out, with an undo
@@ -151,7 +24,14 @@ function AssignedTasks({ tasks, error, completed, onComplete, onUndo }) {
     }
   }
 
+  const [search, setSearch] = useState("")
   const openCount = tasks ? tasks.filter((task) => !completed[task.id]).length : 0
+  // Every word has to appear in the task's name, space, list or status
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = (tasks || []).filter((task) => {
+    const text = `${task.name} ${task.space || ""} ${task.list || ""} ${task.status || ""}`.toLowerCase()
+    return words.every((word) => text.includes(word))
+  })
 
   return (
     <section className="member-card member-tasks panel" aria-labelledby="tasks-title">
@@ -170,8 +50,22 @@ function AssignedTasks({ tasks, error, completed, onComplete, onUndo }) {
       )}
 
       {tasks?.length > 0 && (
+        <input
+          type="search"
+          className="member-task-search"
+          placeholder="Search tasks"
+          aria-label="Search your tasks"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      )}
+      {tasks?.length > 0 && words.length > 0 && !shown.length && (
+        <p className="member-card-note">No tasks match “{search.trim()}”.</p>
+      )}
+
+      {shown.length > 0 && (
         <ol className="member-task-list">
-          {tasks.map((task) => {
+          {shown.map((task) => {
             const isDone = Boolean(completed[task.id])
             // Tick or untick straight away while ClickUp is updated
             const showDone = pending[task.id] ? pending[task.id] === "complete" : isDone
@@ -312,7 +206,6 @@ function TeamMemberApp({ session, onSignOut }) {
         <Calendar token={token} tasks={openTasks} onUnauthorized={onSignOut} />
 
         <aside className="member-sidebar">
-          <AvailabilityCard token={token} onUnauthorized={onSignOut} />
           <AssignedTasks
             tasks={tasks}
             error={tasksError}

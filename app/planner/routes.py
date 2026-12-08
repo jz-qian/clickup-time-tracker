@@ -8,14 +8,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.planner import actuals, baseline, budget, db, forecast, reports, staffing, sync
+from app.planner import actuals, baseline, budget, db, forecast, reports, sync
 from app.planner.weeks import today, week_of
 
 router = APIRouter(prefix="/planner")
 
 PROJECT_STATUSES = ("existing", "prospective", "completed")
 PERSON_STATUSES = ("", "Active", "On leave", "Inactive")
-PERSON_KINDS = ("", "Employee", "Contractor")
 
 
 @contextmanager
@@ -148,27 +147,19 @@ def list_people():
 
 
 class PersonBody(BaseModel):
-    also_roles: list[int] = []
     status: str = ""
-    core: bool = False
-    kind: str = ""
     hours_per_week: float = 40
-    home_project_id: str | None = None
 
 
 @router.put("/people/{person_id}")
 def update_person(person_id: str, body: PersonBody):
     if body.status not in PERSON_STATUSES:
         raise HTTPException(status_code=400, detail="Status must be blank, Active, On leave or Inactive.")
-    if body.kind not in PERSON_KINDS:
-        raise HTTPException(status_code=400, detail="Pick Employee, Contractor or blank.")
     if body.hours_per_week <= 0:
         raise HTTPException(status_code=400, detail="Hours per week must be more than 0.")
     db.execute(
-        "UPDATE people SET also_roles = ?, status = ?, core = ?, kind = ?, hours_per_week = ?, home_project_id = ? "
-        "WHERE id = ?",
-        (json.dumps(body.also_roles), body.status, int(body.core), body.kind, body.hours_per_week,
-         body.home_project_id or None, person_id),
+        "UPDATE people SET status = ?, hours_per_week = ? WHERE id = ?",
+        (body.status, body.hours_per_week, person_id),
     )
     return {"updated": person_id}
 
@@ -734,118 +725,7 @@ def reset_forecast(project_id: str):
 
 @router.post("/forecast/reforecast-all")
 def reforecast_all():
-    messages = [m for m in (forecast.reforecast_all(), staffing.after_sync()) if m]
+    messages = [m for m in (forecast.reforecast_all(),) if m]
     if messages:
         sync.log(" ".join(messages))
     return {"log": messages}
-
-
-# --------------------------------------------------
-# Staffing plan (Step 6)
-# --------------------------------------------------
-
-@router.get("/staffing")
-def get_staffing():
-    working = staffing.load_plan("working")
-    saved = staffing.load_plan("saved")
-    return {
-        "settings": staffing.settings(),
-        "working": working,
-        "saved": saved and {k: saved[k] for k in ("saved_at", "tiles", "plan_start")},
-        "plan_vs_forecast": staffing.plan_vs_forecast(working) if working else [],
-        "actual_cells": staffing.actual_grid_rows(),
-        "takeovers": db.query("SELECT * FROM takeovers ORDER BY id"),
-    }
-
-
-class StaffingSettingsBody(BaseModel):
-    values: dict
-
-
-@router.put("/staffing/settings")
-def update_staffing_settings(body: StaffingSettingsBody):
-    return staffing.save_settings(body.values)
-
-
-class RunBody(BaseModel):
-    minimum_changes: bool = False
-
-
-@router.post("/staffing/run")
-def run_staffing(body: RunBody):
-    with user_errors():
-        staffing.run(minimum_changes=body.minimum_changes)
-    return get_staffing()
-
-
-@router.post("/staffing/save")
-def save_staffing():
-    with user_errors():
-        staffing.save_working_as_plan()
-    return get_staffing()
-
-
-class CellBody(BaseModel):
-    person_id: str
-    project_id: str
-    role_id: int | None
-    week: str
-    hours: float | None = None
-
-
-@router.put("/staffing/cell")
-def set_staffing_cell(body: CellBody):
-    with user_errors():
-        staffing.set_cell(body.person_id, body.project_id, body.role_id, week_of(body.week), body.hours)
-    return get_staffing()
-
-
-class AssignBody(BaseModel):
-    project_id: str
-    role_id: int | None
-    person_id: str
-
-
-@router.post("/staffing/assign")
-def assign_unfilled(body: AssignBody):
-    with user_errors():
-        staffing.assign_unfilled(body.project_id, body.role_id, body.person_id)
-    return get_staffing()
-
-
-class TakeoverBody(BaseModel):
-    project_id: str
-    role_id: int | None
-    from_person: str
-    to_person: str
-    week_from: str
-
-
-@router.post("/staffing/takeover")
-def approve_takeover(body: TakeoverBody):
-    with user_errors():
-        staffing.approve_takeover(body.project_id, body.role_id, body.from_person, body.to_person, week_of(body.week_from))
-    return get_staffing()
-
-
-@router.post("/staffing/import")
-def import_staffing(body: RowsBody):
-    with user_errors():
-        _, loaded = staffing.import_plan(body.rows)
-    return {**get_staffing(), "imported": loaded}
-
-
-class ManualToGoBody(BaseModel):
-    project_id: str
-    typed: dict
-
-
-@router.post("/staffing/manual-to-go")
-def manual_hours_to_go(body: ManualToGoBody):
-    """Typed hours to go per role become the project's method 2 forecast (6.8)."""
-    _project_or_404(body.project_id)
-    saved = forecast.saved_forecast(body.project_id)
-    settings = {**(saved["settings"] if saved else forecast.default_settings()), "method": forecast.METHOD_TYPED, "typed": body.typed}
-    with user_errors():
-        forecast.apply(body.project_id, settings)
-    return get_staffing()

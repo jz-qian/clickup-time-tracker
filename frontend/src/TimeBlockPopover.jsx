@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { formatTime, startOfDay } from "./calendarUtils.js"
+import TaskPicker from "./TaskPicker.jsx"
 
 const MINUTE = 60 * 1000
 const GAP = 12
@@ -77,6 +78,8 @@ function TimeBlockPopover({
   onSave,
   onDelete,
   onClose,
+  onTimesChange,
+  anchorKey,
 }) {
   const popoverRef = useRef(null)
   const returnFocusRef = useRef(null)
@@ -105,6 +108,24 @@ function TimeBlockPopover({
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
 
+  // A new entry starts in the task search. The popover is hidden until
+  // it's placed, and hidden fields can't take focus, so wait for that.
+  const placed = Boolean(position) || window.innerWidth < SHEET_BREAKPOINT
+  const focusedRef = useRef(false)
+  useEffect(() => {
+    if (!isNew || !placed || focusedRef.current) return
+    focusedRef.current = true
+    popoverRef.current?.querySelector("#time-block-task")?.focus({ preventScroll: true })
+  }, [isNew, placed])
+
+  // Typing new times moves the entry on the calendar straight away
+  useEffect(() => {
+    if (!onTimesChange || !startTime || !endTime) return
+    const start = fromTimeInput(startTime, dayStart, false)
+    const end = fromTimeInput(endTime, dayStart, true)
+    if (end > start) onTimesChange({ start, end })
+  }, [startTime, endTime, dayStart, onTimesChange])
+
   const shownTasks = space
     ? taskOptions.filter((task) => (task.space || "Other") === space)
     : taskOptions
@@ -121,7 +142,7 @@ function TimeBlockPopover({
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update, true)
     }
-  }, [getAnchor, pointX, block.start, block.end])
+  }, [getAnchor, pointX, block.start, block.end, anchorKey])
 
   // Escape or a click outside closes it. Focus goes back where it was.
   // For an existing entry, pressing Delete (or Backspace) deletes it,
@@ -299,22 +320,13 @@ function TimeBlockPopover({
           </div>
 
           <label htmlFor="time-block-task">ClickUp task</label>
-          <select
+          <TaskPicker
             id="time-block-task"
+            tasks={shownTasks}
             value={taskId}
-            onChange={(event) => chooseTask(event.target.value)}
-            autoFocus={isNew}
-            required
-          >
-            <option value="" disabled>
-              {taskOptions.length ? "Choose a task" : "No tasks assigned to you"}
-            </option>
-            {shownTasks.map((task) => (
-              <option key={task.id} value={task.id}>
-                {task.name}
-              </option>
-            ))}
-          </select>
+            onChange={chooseTask}
+            placeholder={taskOptions.length ? "Search your tasks" : "No tasks assigned to you"}
+          />
 
           <label htmlFor="time-block-space">Space</label>
           <select

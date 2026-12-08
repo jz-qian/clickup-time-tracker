@@ -144,7 +144,6 @@
   align-content: start;
   gap: 2px;
   margin: 0 -1px -1px 0;
-  border-top: 3px solid transparent;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   padding: var(--space-3) var(--space-4);
@@ -172,20 +171,13 @@
   font-size: var(--text-sm);
 }
 
-.stat.good {
-  border-top-color: var(--success);
-}
-
+/* Good or bad news colours the number itself; no stripe above the tile */
 .stat.good .stat-value {
   color: var(--success);
 }
 
-.stat.warn {
-  border-top-color: var(--warning);
-}
-
-.stat.bad {
-  border-top-color: var(--danger);
+.stat.warn .stat-value {
+  color: var(--warning);
 }
 
 .stat.bad .stat-value {
@@ -634,21 +626,6 @@ td > .tag:first-child {
   text-align: center;
   white-space: nowrap;
 }
-
-/* "More tasks?" answers */
-.answer {
-  white-space: nowrap;
-}
-
-.answer b {
-  display: inline-block;
-  width: 14px;
-  text-align: center;
-}
-
-.answer-up b { color: var(--success); }
-.answer-down b { color: var(--danger); }
-.answer-same b { color: var(--text-muted); }
 
 /* Forecast */
 .compare {

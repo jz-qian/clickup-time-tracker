@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { fmtHours, plannerApi, roleLabel, useAction, usePlanner } from "./plannerData.js"
-import { Notice, ProjectSelect, RoleSelect, SubTabs } from "./ui.jsx"
+import { Notice, RoleSelect, SubTabs } from "./ui.jsx"
 
 const PERSON_STATUSES = ["", "Active", "On leave", "Inactive"]
 
@@ -95,22 +95,81 @@ function RolesPage() {
   )
 }
 
+// The role dropdown on each person. Picking a role saves it straight away;
+// "+ New role…" lets you type a role that doesn't exist yet.
+const NEW_ROLE = "__new__"
+
+function RolePicker({ person, roles, action, onSaved }) {
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState("")
+  // With only a since-the-start role, picking another corrects it; once the
+  // role has changed over time, a new pick applies from today
+  const dated = person.role_history.some((row) => row.effective_from)
+  const effectiveFrom = dated ? new Date().toLocaleDateString("en-CA") : null
+
+  const setRole = (roleId) => action.run(async () => {
+    await plannerApi(`/people/${person.id}/roles`, { method: "POST", body: { role_id: roleId, effective_from: effectiveFrom } })
+    await onSaved()
+  }, `${person.name}'s role saved.`)
+
+  const addRole = () => {
+    const typed = name.trim()
+    if (!typed) return
+    // Typing a role that already exists just picks it
+    const match = roles.find((r) => r.name.toLowerCase() === typed.toLowerCase())
+    action.run(async () => {
+      const role = match || (await plannerApi("/roles", { method: "POST", body: { name: typed } }))
+      await plannerApi(`/people/${person.id}/roles`, { method: "POST", body: { role_id: role.id, effective_from: effectiveFrom } })
+      setAdding(false)
+      setName("")
+      await onSaved()
+    }, match ? `${person.name}'s role saved.` : `Added the ${typed} role and gave it to ${person.name}.`)
+  }
+
+  if (adding) {
+    return (
+      <div className="role-new">
+        <input
+          autoFocus
+          aria-label={`New role for ${person.name}`}
+          placeholder="Type a role, e.g. Copywriter"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addRole()
+            if (e.key === "Escape") setAdding(false)
+          }}
+        />
+        <button type="button" className="btn sm primary" disabled={!name.trim() || action.busy} onClick={addRole}>Add</button>
+        <button type="button" className="linkbtn" onClick={() => setAdding(false)}>Cancel</button>
+      </div>
+    )
+  }
+
+  return (
+    <select
+      aria-label={`${person.name}'s role`}
+      className={person.role_id ? undefined : "bad-select"}
+      value={person.role_id ?? ""}
+      disabled={action.busy}
+      onChange={(e) => {
+        if (e.target.value === NEW_ROLE) setAdding(true)
+        else if (e.target.value) setRole(Number(e.target.value))
+      }}
+    >
+      {!person.role_id && <option value="">No role yet</option>}
+      {roles.map((r) => <option key={r.id} value={r.id}>{r.code ? `${r.code} · ${r.name}` : r.name}</option>)}
+      <option value={NEW_ROLE}>+ New role…</option>
+    </select>
+  )
+}
+
 // 1.2 People, one record per ClickUp user
-function PersonRow({ person, roles, projects, suggestion, onSaved, action }) {
-  const [form, setForm] = useState(() => ({
-    also_roles: person.also_roles,
-    status: person.status,
-    core: person.core,
-    kind: person.kind,
-    hours_per_week: person.hours_per_week,
-    home_project_id: person.home_project_id,
-  }))
+function PersonRow({ person, roles, suggestion, onSaved, action }) {
+  const [form, setForm] = useState(() => ({ status: person.status, hours_per_week: person.hours_per_week }))
   const [newRole, setNewRole] = useState({ role_id: null, effective_from: "" })
   const [open, setOpen] = useState(false)
-  const dirty = JSON.stringify(form) !== JSON.stringify({
-    also_roles: person.also_roles, status: person.status, core: person.core, kind: person.kind,
-    hours_per_week: person.hours_per_week, home_project_id: person.home_project_id,
-  })
+  const dirty = form.status !== person.status || Number(form.hours_per_week) !== Number(person.hours_per_week)
 
   const addRole = (roleId, effectiveFrom) => action.run(async () => {
     await plannerApi(`/people/${person.id}/roles`, { method: "POST", body: { role_id: roleId, effective_from: effectiveFrom || null } })
@@ -122,11 +181,16 @@ function PersonRow({ person, roles, projects, suggestion, onSaved, action }) {
     <>
       <tr className={person.role_id ? undefined : "warn-row"}>
         <td>
-          <button type="button" className="linkbtn" onClick={() => setOpen(!open)} aria-expanded={open}>{person.name}</button>
+          <strong>{person.name}</strong>
           {!person.in_clickup && <span className="tag">left ClickUp</span>}
+          <div>
+            <button type="button" className="linkbtn small" onClick={() => setOpen(!open)} aria-expanded={open}>
+              {open ? "Hide role history" : "Role history"}
+            </button>
+          </div>
         </td>
         <td>
-          {person.role_id ? roleLabel(roles, person.role_id) : <span className="bad-text">No role</span>}
+          <RolePicker person={person} roles={roles} action={action} onSaved={onSaved} />
           {suggestion && !person.role_id && (
             <div className="sub">
               Suggested from legacy team "{suggestion.list_name}" ({fmtHours(suggestion.hours)} h)
@@ -139,39 +203,19 @@ function PersonRow({ person, roles, projects, suggestion, onSaved, action }) {
           )}
         </td>
         <td>
-          <select
-            multiple
-            aria-label="Also can do"
-            value={form.also_roles.map(String)}
-            onChange={(e) => setForm({ ...form, also_roles: [...e.target.selectedOptions].map((o) => Number(o.value)) })}
-          >
-            {roles.filter((r) => r.id !== person.role_id).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        </td>
-        <td>
-          <select aria-label="Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+          <select aria-label={`${person.name}'s status`} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
             {PERSON_STATUSES.map((s) => <option key={s} value={s}>{s || "(Active)"}</option>)}
           </select>
         </td>
-        <td className="narrow"><input type="checkbox" aria-label="Core member" checked={form.core} onChange={(e) => setForm({ ...form, core: e.target.checked })} /></td>
-        <td>
-          <select aria-label="Employee or contractor" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="">-</option><option>Employee</option><option>Contractor</option>
-          </select>
-        </td>
         <td className="narrow">
-          <input type="number" min="1" aria-label="Hours per week" value={form.hours_per_week}
-            onChange={(e) => setForm({ ...form, hours_per_week: Number(e.target.value) })} />
-        </td>
-        <td>
-          <ProjectSelect projects={projects} value={form.home_project_id} blankLabel="-"
-            onChange={(id) => setForm({ ...form, home_project_id: id })} />
+          <input type="number" min="1" aria-label={`${person.name}'s hours per week`} value={form.hours_per_week}
+            onChange={(e) => setForm({ ...form, hours_per_week: e.target.value })} />
         </td>
         <td className="n">{fmtHours(person.hours)}</td>
         <td className="actions">
           <button type="button" className="btn sm primary" disabled={!dirty || action.busy}
             onClick={() => action.run(async () => {
-              await plannerApi(`/people/${person.id}`, { method: "PUT", body: form })
+              await plannerApi(`/people/${person.id}`, { method: "PUT", body: { ...form, hours_per_week: Number(form.hours_per_week) } })
               await onSaved()
             }, `${person.name} saved.`)}>
             Save
@@ -180,8 +224,8 @@ function PersonRow({ person, roles, projects, suggestion, onSaved, action }) {
       </tr>
       {open && (
         <tr className="detail-row">
-          <td colSpan={10}>
-            <b>Role history</b> <span className="sub">Each entry is booked to the role that applied on its date, so a promotion doesn't move old hours.</span>
+          <td colSpan={6}>
+            <b>Role history</b> <span className="sub">Only needed when someone's role changed: each hour is booked to the role that applied on its date, so a promotion doesn't move old hours.</span>
             <ul className="plain">
               {person.role_history.map((row) => (
                 <li key={row.id}>
@@ -209,7 +253,7 @@ function PersonRow({ person, roles, projects, suggestion, onSaved, action }) {
 }
 
 function PeoplePage() {
-  const { people, roles, projects, reload } = usePlanner()
+  const { people, roles, reload } = usePlanner()
   const action = useAction()
   const [suggestions, setSuggestions] = useState([])
   const [search, setSearch] = useState("")
@@ -227,14 +271,14 @@ function PeoplePage() {
         <input type="search" placeholder="Search people" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       <p className="sub">
-        Filled from the ClickUp member list on every sync (one record per ClickUp user). Click a name for their role history.
-        Status On leave or Inactive means not available from today on.
+        Filled from the ClickUp member list on every sync (one record per ClickUp user). Pick a role from the list, or choose
+        “+ New role…” to type your own. Status On leave or Inactive means not available from today on.
       </p>
       <Notice error={action.error} message={action.message} />
       <div className="tablewrap">
         <table className="edit-table">
           <thead>
-            <tr><th>Person</th><th>Role</th><th>Also can do</th><th>Status</th><th>Core</th><th>Employee / contractor</th><th>Hours / week</th><th>Home project</th><th className="n">Hours logged</th><th /></tr>
+            <tr><th>Person</th><th>Role</th><th>Status</th><th>Hours / week</th><th className="n">Hours logged</th><th /></tr>
           </thead>
           <tbody>
             {shown.map((person) => (
@@ -242,13 +286,12 @@ function PeoplePage() {
                 key={`${person.id}-${JSON.stringify(person.role_history)}-${person.status}-${person.hours_per_week}`}
                 person={person}
                 roles={roles}
-                projects={projects}
                 suggestion={suggestions.find((s) => s.person_id === person.id)}
-                onSaved={() => reload("people")}
+                onSaved={() => reload("people", "roles")}
                 action={action}
               />
             ))}
-            {!people.length && <tr><td colSpan={10} className="sub">No people yet. Run a ClickUp sync from the Needs attention panel.</td></tr>}
+            {!people.length && <tr><td colSpan={6} className="sub">No people yet. Run a ClickUp sync from the Needs attention panel.</td></tr>}
           </tbody>
         </table>
       </div>

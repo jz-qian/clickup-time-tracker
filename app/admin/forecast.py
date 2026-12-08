@@ -30,7 +30,7 @@ from collections import defaultdict
 from datetime import date
 
 from app.admin.capacity import BILLABLE_TARGET, weekly_capacity
-from app.planner import baseline, db, staffing
+from app.planner import baseline, db
 from app.planner import forecast as planner_forecast
 from app.planner.sync import client_of, project_of
 from app.planner.weeks import add_weeks, this_week, week_count, week_of
@@ -294,7 +294,7 @@ def quick_prospects():
 
 def planner_prospects(start):
     """Prospective projects from Projects & Baseline that have a baseline."""
-    picked = set(staffing.settings()["prospective_ids"] or [])
+    picked = set(included_planner_ids())
     result = []
     for project in db.query("SELECT * FROM projects WHERE status = 'prospective' ORDER BY id"):
         weekly = _planner_weekly(project["id"], start) if baseline.get_baseline(project["id"]) else {}
@@ -456,11 +456,20 @@ def delete_prospect(prospect_id):
     db.execute("DELETE FROM prospects WHERE id = ?", (prospect_id,))
 
 
+# Ticked prospective projects from Projects & Baseline. Kept under the
+# setting the old Staffing Plan used, so earlier ticks carry over.
+_PICKED_SETTING = "staffing_settings"
+
+
+def included_planner_ids():
+    return list((db.get_setting(_PICKED_SETTING, {}) or {}).get("prospective_ids") or [])
+
+
 def include_planner_prospect(project_id, included):
-    """Tick a Projects & Baseline prospective project in or out (shared with
-    the Staffing Plan's "prospective projects to include")."""
-    picked = [pid for pid in staffing.settings()["prospective_ids"] or [] if pid != project_id]
+    """Tick a Projects & Baseline prospective project in or out."""
+    picked = [pid for pid in included_planner_ids() if pid != project_id]
     if included:
         picked.append(project_id)
-    staffing.save_settings({"prospective_ids": picked})
+    stored = db.get_setting(_PICKED_SETTING, {}) or {}
+    db.set_setting(_PICKED_SETTING, {**stored, "prospective_ids": picked})
 

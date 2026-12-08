@@ -90,8 +90,8 @@ def client(tmp_path, monkeypatch):
     importlib.reload(db)
     db._initialized.clear()
     # Reload every module that imported db's constants
-    from app.planner import sync, actuals, baseline, budget, forecast, reports, staffing, routes
-    for module in (sync, actuals, baseline, budget, forecast, reports, staffing, routes):
+    from app.planner import sync, actuals, baseline, budget, forecast, reports, routes
+    for module in (sync, actuals, baseline, budget, forecast, reports, routes):
         importlib.reload(module)
     from app.planner import sync as fresh_sync
     import app.main
@@ -206,39 +206,21 @@ def test_baseline_from_history_budget_changes_and_forecast(client):
     assert len(chart["weeks"]) == len(chart["baseline"]) == len(chart["forecast"])
 
 
-def test_staffing_plan(client):
+def test_staffing_plan_is_gone(client):
     civil, design, type_id = setup_basics(client)
-    ok(client.put("/planner/people/3", json={"core": True, "hours_per_week": 40}))
+    ok(client.put("/planner/people/3", json={"status": "On leave", "hours_per_week": 32}))
+    cy = next(p for p in ok(client.get("/planner/people")) if p["id"] == "3")
+    assert (cy["status"], cy["hours_per_week"]) == ("On leave", 32)
+    assert client.get("/planner/staffing").status_code == 404
+
     make_project(client, "L-NEW", type_id, "existing", monday(-2).isoformat(), monday(5).isoformat())
-    ok(client.post("/planner/projects/L-NEW/baseline/preview", json={"source": {
-        "kind": "roles", "rows": [{"role_id": civil, "start": monday(0).isoformat(), "end": monday(5).isoformat(), "hours": 300, "shape": "flat"}]}}))
     preview = ok(client.post("/planner/projects/L-NEW/baseline/preview", json={"source": {
         "kind": "roles", "rows": [{"role_id": civil, "start": monday(-2).isoformat(), "end": monday(5).isoformat(), "hours": 400, "shape": "flat"}]}}))
     ok(client.post("/planner/projects/L-NEW/baseline/save", json={"plan": preview["plan"]}))
-
-    plan = ok(client.post("/planner/staffing/run", json={}))["working"]
-    assert plan["cells"], "nobody was assigned"
-    # Ana (existing team, civil) is used before Cy
-    first_week = plan["weeks"][0]
-    week_people = {c["person_id"] for c in plan["cells"] if c["week"] == first_week}
-    assert "1" in week_people
-    for c in plan["cells"]:
-        assert c["hours"] <= 40
-    # Deterministic: running again gives the same plan
-    again = ok(client.post("/planner/staffing/run", json={}))["working"]
-    assert again["cells"] == plan["cells"]
-
-    ok(client.post("/planner/staffing/save"))
-    # A hand-typed cell stays fixed through a minimum-change re-run
-    ok(client.put("/planner/staffing/cell", json={"person_id": "3", "project_id": "L-NEW", "role_id": civil, "week": first_week, "hours": 8}))
-    rerun = ok(client.post("/planner/staffing/run", json={"minimum_changes": True}))["working"]
-    typed = [c for c in rerun["cells"] if c["manual"]]
-    assert typed and typed[0]["hours"] == 8
-    assert "changes" in rerun
-
-    # Method 3 reads hours to go back from the saved plan
-    fc = ok(client.post("/planner/projects/L-NEW/forecast/preview", json={"settings": {"method": 3}}))
-    assert fc["totals"]["still_needed"] > 0
+    # A forecast saved with the old "staffing plan" method falls back to remaining budget
+    old = ok(client.post("/planner/projects/L-NEW/forecast/preview", json={"settings": {"method": 3}}))
+    new = ok(client.post("/planner/projects/L-NEW/forecast/preview", json={"settings": {"method": 1}}))
+    assert old["totals"]["still_needed"] == new["totals"]["still_needed"] > 0
 
 
 def test_history_from_dates_and_legacy_role_suggestion(client):
@@ -262,14 +244,6 @@ def test_adjustment_lines(client):
         "project_id": "L-NEW", "person_id": "1", "week": monday(-1).isoformat(), "hours": -2, "reason": "Logged twice"}))
     rows = [r for r in ok(client.get("/planner/actuals"))["rows"] if r["project_id"] == "L-NEW" and r["adjustment"]]
     assert rows and rows[0]["total_hours"] == -2
-
-
-def test_level_keeps_total():
-    from app.planner.forecast import level
-    series = [10, 30, 50, 50, 30, 10]
-    levelled = level(series, 20)
-    assert round(sum(levelled), 2) == sum(series)
-    assert all(h >= 0 for h in levelled)
 
 
 def test_spread_follows_curve():

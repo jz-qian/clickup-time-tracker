@@ -108,7 +108,37 @@ function ActualHours() {
   )
 }
 
-// 4.2 Drill-down: Project → Group → Role → Person, weeks as columns
+// 4.2 Drill-down: Project → Role group → Role → Person, weeks as columns
+const LEVELS = ["Project", "Role group", "Role", "Person"]
+
+// Project names come with a prefix when there's no project record yet;
+// show the plain name with a small tag instead
+function projectName(label) {
+  if (label.startsWith("Not set up · ")) return { name: label.slice(13), tag: "not set up" }
+  if (label.startsWith("Legacy · ")) return { name: label.slice(9), tag: "legacy" }
+  return { name: label, tag: null }
+}
+
+function rowName(level, label) {
+  if (level === 0) return projectName(label)
+  if (level === 1 && label === "Other") return { name: "No role group", tag: null }
+  if (level === 2 && label === "Unassigned") return { name: "No role set", tag: null }
+  return { name: label, tag: null }
+}
+
+// "Jun 8" with the year above the first week and wherever it changes
+function WeekHeader({ week, previous }) {
+  const [y, m, d] = week.split("-").map(Number)
+  const date = new Date(y, m - 1, d)
+  const showYear = !previous || previous.slice(0, 4) !== week.slice(0, 4)
+  return (
+    <th className="n week-head" title={`Week starting ${fmtWeek(week)}`}>
+      <span className="week-year">{showYear ? y : "\u00a0"}</span>
+      {date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+    </th>
+  )
+}
+
 function DrillDown() {
   const { clients } = usePlanner()
   const { data, error } = useActuals()
@@ -154,20 +184,46 @@ function DrillDown() {
   // FTE = hours ÷ the person's hours per week, or 40 for a role or group total
   const show = (value, n) => (unit === "fte" ? fmtHours(value / (n.hoursPerWeek || FTE_HOURS), 2) : fmtHours(value, 1))
 
+  // Open or close every row at once
+  const allIds = []
+  const collect = (map, path) => map.forEach((n, key) => {
+    const id = `${path}/${key}`
+    if (n.children.size) {
+      allIds.push(id)
+      collect(n.children, id)
+    }
+  })
+  collect(tree, "")
+  const openAll = () => setOpen(Object.fromEntries(allIds.map((id) => [id, true])))
+
   const render = (map, depth, path) => [...map.entries()].sort(([a], [b]) => String(a).localeCompare(String(b))).map(([key, n]) => {
     const id = `${path}/${key}`
     const expanded = open[id]
+    const { name, tag } = rowName(depth, n.label)
+    const label = (
+      <>
+        <span className="drill-name">{name}</span>
+        {tag && <span className="drill-tag" title={tag === "not set up" ? "This ClickUp List has no record in Projects & Baseline yet" : "From the old ClickUp layout"}>{tag}</span>}
+        {depth > 0 && <span className="drill-level">{LEVELS[depth]}</span>}
+      </>
+    )
     return (
       <Fragment key={id}>
         <tr className={`depth-${depth}`}>
           <td className="sticky" style={{ paddingLeft: 8 + depth * 18 }}>
             {n.children.size ? (
-              <button type="button" className="linkbtn tree" aria-expanded={!!expanded} onClick={() => setOpen({ ...open, [id]: !expanded })}>
-                {expanded ? "▾" : "▸"} {n.label}
+              <button
+                type="button"
+                className="linkbtn tree"
+                aria-expanded={!!expanded}
+                title={expanded ? "Close" : `Open: hours by ${LEVELS[depth + 1].toLowerCase()}`}
+                onClick={() => setOpen({ ...open, [id]: !expanded })}
+              >
+                <span className="tree-arrow" aria-hidden="true">{expanded ? "▾" : "▸"}</span> {label}
               </button>
-            ) : n.label}
+            ) : <span className="tree-leaf">{label}</span>}
           </td>
-          <td className="n"><b>{show(n.total / (unit === "fte" ? Math.max(weeks.length, 1) : 1), n)}</b></td>
+          <td className="n total-col"><b>{show(n.total / (unit === "fte" ? Math.max(weeks.length, 1) : 1), n)}</b></td>
           {weeks.map((w) => <td key={w} className="n">{n.weeks[w] ? show(n.weeks[w], n) : ""}</td>)}
         </tr>
         {expanded && render(n.children, depth + 1, id)}
@@ -176,38 +232,64 @@ function DrillDown() {
   })
 
   const grand = rows.reduce((s, r) => s + hoursOf(r), 0)
+  const anyOpen = Object.values(open).some(Boolean)
 
   return (
     <section className="card">
-      <h2>Drill-down</h2>
-      <div className="field-row">
-        <select aria-label="Client" value={client} onChange={(e) => setClient(e.target.value)}>
-          <option value="all">All clients</option>
-          {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <div className="seg" role="group" aria-label="Billable">
-          {[["all", "All"], ["billable", "Billable"], ["nonbillable", "Non-billable"]].map(([v, l]) => (
-            <button key={v} type="button" aria-pressed={billable === v} onClick={() => setBillable(v)}>{l}</button>
-          ))}
-        </div>
+      <h2>Drill-down: hours by project, week by week</h2>
+      <p className="sub">
+        Each project opens into its role groups, then roles, then the people who logged the hours.
+        Columns are weeks, starting on Monday; a blank cell means no hours that week.
+      </p>
+      <div className="field-row drill-filters">
+        <label>Client
+          <select value={client} onChange={(e) => setClient(e.target.value)}>
+            <option value="all">All clients</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        <label>Hours
+          <span className="seg" role="group" aria-label="Which hours">
+            {[["all", "All"], ["billable", "Billable"], ["nonbillable", "Non-billable"]].map(([v, l]) => (
+              <button key={v} type="button" aria-pressed={billable === v} onClick={() => setBillable(v)}>{l}</button>
+            ))}
+          </span>
+        </label>
         <label>From week <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>To week <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <div className="seg" role="group" aria-label="Units">
-          <button type="button" aria-pressed={unit === "hours"} onClick={() => setUnit("hours")}>Hours</button>
-          <button type="button" aria-pressed={unit === "fte"} onClick={() => setUnit("fte")}>FTE</button>
-        </div>
+        <label>Show as
+          <span className="seg" role="group" aria-label="Show as">
+            <button type="button" aria-pressed={unit === "hours"} onClick={() => setUnit("hours")}>Hours</button>
+            <button type="button" aria-pressed={unit === "fte"} onClick={() => setUnit("fte")} title="Full-time equivalents: hours divided by a full week">Full-time people (FTE)</button>
+          </span>
+        </label>
       </div>
-      <p className="sub">{unit === "fte" ? "FTE = hours ÷ the person's hours per week (40 for a role or group); the Total column is the average weekly FTE." : "Click a row to open the level below."}</p>
+      <div className="toolbar drill-toolbar">
+        <p className="sub">
+          {unit === "fte"
+            ? "FTE: hours ÷ that person's hours per week (40 for a role or group), so 1.0 is one person full time. The Total column is the weekly average."
+            : "Click ▸ to open a row. The Total column adds up every week shown."}
+        </p>
+        {allIds.length > 0 && (
+          <button type="button" className="btn sm" onClick={anyOpen ? () => setOpen({}) : openAll}>
+            {anyOpen ? "Close all" : "Open all"}
+          </button>
+        )}
+      </div>
       <div className="tablewrap grid-wrap">
-        <table className="grid-table">
+        <table className="grid-table drill-table">
           <thead>
-            <tr><th className="sticky">Project / group / role / person</th><th className="n">Total</th>{weeks.map((w) => <th key={w} className="n">{fmtWeek(w)}</th>)}</tr>
+            <tr>
+              <th className="sticky">Project ▸ Role group ▸ Role ▸ Person</th>
+              <th className="n total-col">{unit === "fte" ? "Avg FTE" : "Total h"}</th>
+              {weeks.map((w, i) => <WeekHeader key={w} week={w} previous={weeks[i - 1]} />)}
+            </tr>
           </thead>
           <tbody>
             {render(tree, 0, "")}
             <tr className="total-row">
-              <td className="sticky">Total</td>
-              <td className="n">{show(grand / (unit === "fte" ? Math.max(weeks.length, 1) : 1), {})}</td>
+              <td className="sticky">All projects</td>
+              <td className="n total-col">{show(grand / (unit === "fte" ? Math.max(weeks.length, 1) : 1), {})}</td>
               {weeks.map((w) => {
                 const total = rows.filter((r) => r.week === w).reduce((s, r) => s + hoursOf(r), 0)
                 return <td key={w} className="n">{total ? show(total, {}) : ""}</td>
@@ -509,7 +591,9 @@ function Forecast({ projectId, setProjectId }) {
   const load = async (id) => {
     const fc = await plannerApi(`/projects/${id}/forecast`)
     setResult(fc)
-    setSettings({ method: 1, typed: {}, typed_total: null, left_out: [], status_week: null, finish_week: null, ...(fc.saved_settings || {}) })
+    setSettings({ method: 1, typed: {}, typed_total: null, left_out: [], status_week: null, finish_week: null, ...(fc.saved_settings || {}),
+      // The old "staffing plan" method is gone; those fall back to remaining budget
+      ...(fc.saved_settings?.method === 3 ? { method: 1 } : {}) })
     setChart(await plannerApi(`/projects/${id}/chart`))
   }
 
@@ -534,7 +618,7 @@ function Forecast({ projectId, setProjectId }) {
     }
     setChart(await plannerApi(`/projects/${projectId}/chart`))
     await reload("projects")
-  }, "Forecast applied; the project list, staffing plan and reports now use it.")
+  }, "Forecast applied; the project list and reports now use it.")
 
   const exportWeekly = () => {
     const weeks = [...new Set(Object.values(result.weekly).flatMap((w) => Object.keys(w)))].sort()
@@ -588,7 +672,6 @@ function Forecast({ projectId, setProjectId }) {
                 <select value={settings.method} onChange={(e) => preview({ ...settings, method: Number(e.target.value) })}>
                   <option value={1}>1 · Remaining budget</option>
                   <option value={2}>2 · Typed hours to go</option>
-                  <option value={3}>3 · Staffing plan</option>
                 </select>
               </label>
               {settings.method === 2 && (

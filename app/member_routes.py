@@ -36,12 +36,6 @@ from app.clickup import (
     normalize_workspace_members,
     workspace_id,
 )
-from app.team_routes import (
-    availability_history,
-    load_weekly_availability,
-    parse_week_start,
-    record_availability,
-)
 
 router = APIRouter()
 
@@ -396,38 +390,6 @@ def reopen_task(task_id: str, body: ReopenRequest, member=Depends(current_member
         _assigned_task(task_id, member["clickup_user_id"])
         _clickup_put(f"/task/{task_id}", {"status": body.status})
     return {"id": task_id, "status": body.status}
-
-
-# --------------------------------------------------
-# Up / down / dash answer for the admin capacity view
-# --------------------------------------------------
-
-class PreferenceRequest(BaseModel):
-    preference: str
-    note: str = ""
-    week_start: str | None = None  # the member's local Monday, YYYY-MM-DD
-
-
-def _my_weekly_answers(clickup_user_id, week_start):
-    answers = load_weekly_availability().get(clickup_user_id, {})
-    return {
-        "week_start": week_start.isoformat(),
-        "current": answers.get(week_start.isoformat()),
-        "history": availability_history(answers, week_start),
-    }
-
-
-@router.get("/me/availability")
-def my_availability(week_start: str | None = None, member=Depends(current_member)):
-    """This week's "Want more tasks?" answer and the weeks before it."""
-    return _my_weekly_answers(member["clickup_user_id"], parse_week_start(week_start))
-
-
-@router.post("/me/availability")
-def submit_my_availability(body: PreferenceRequest, member=Depends(current_member)):
-    week_start = parse_week_start(body.week_start)
-    record_availability(member["clickup_user_id"], body.preference, body.note, week_start)
-    return _my_weekly_answers(member["clickup_user_id"], week_start)
 
 
 # --------------------------------------------------

@@ -1,6 +1,6 @@
 """
 SQLite storage for the admin planner (roles, people, projects, baselines,
-budgets, change orders, forecasts, staffing plans and synced ClickUp hours).
+budgets, change orders, forecasts and synced ClickUp hours).
 
 SQLite ships with Python, so there's nothing extra to install. The file
 lives at data/planner.db (gitignored); set PLANNER_DB_PATH to move it. On a

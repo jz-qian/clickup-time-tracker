@@ -257,7 +257,7 @@ function BaselinePanel({ project }) {
           )}
         </div>
         {!planRoles.length ? (
-          <p className="sub">None yet. Projects without a baseline are left out of the forecast and the staffing plan.</p>
+          <p className="sub">None yet. Projects without a baseline are left out of the forecast.</p>
         ) : (
           <>
             <p className="sub">Edit any week, or a role's total (its weeks are scaled to keep the shape).</p>

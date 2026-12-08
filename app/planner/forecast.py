@@ -15,10 +15,7 @@ from app.planner.weeks import add_weeks, this_week, week_count, week_of
 
 METHOD_REMAINING = 1
 METHOD_TYPED = 2
-METHOD_STAFFING = 3
 FTE_HOURS = 40
-DEFAULT_BAND = 0.20
-LEVEL_CATCH_UP_WEEKS = 4
 
 
 class ForecastError(ValueError):
@@ -159,11 +156,6 @@ def _still_needed(project_id, settings, roles, current, actual_to_date, status):
             }
         return {r: typed.get(r, remaining[r]) for r in roles}
 
-    if method == METHOD_STAFFING:
-        from app.planner import staffing
-        to_go = staffing.saved_hours_to_go(project_id, status)
-        return {r: to_go.get(r, 0.0) for r in roles}
-
     return remaining
 
 
@@ -249,52 +241,3 @@ def project_list_columns(project_id):
         "peak_fte": round(max(fte), 2) if fte else 0,
         "forecast_applied": bool(saved),
     }
-
-
-# --------------------------------------------------
-# Steady staffing level (5.8), used by the staffing plan only
-# --------------------------------------------------
-
-def level(series, start_level, band=DEFAULT_BAND):
-    """
-    Smooth a weekly forecast into level steps: keep the level while the
-    cumulative plan stays within ±band of the forecast's cumulative curve,
-    and re-level to get back on the curve within the next 4 weeks. The total
-    always equals the forecast total.
-    """
-    m = len(series)
-    total = round(sum(series), 2)
-    if m == 0 or total <= 0:
-        return [0.0] * m
-
-    target = []
-    running = 0.0
-    for hours in series:
-        running += hours
-        target.append(running)
-
-    plan, cumulative = [], 0.0
-    current_level = max(float(start_level or 0), 0.0)
-    for i in range(m):
-        left = total - cumulative
-        if left <= 0.005:
-            plan.append(0.0)
-            continue
-        if i == m - 1:
-            hours = left
-        else:
-            projected = cumulative + current_level
-            if abs(projected - target[i]) > band * max(target[i], 1e-9):
-                j = min(i + LEVEL_CATCH_UP_WEEKS - 1, m - 1)
-                current_level = max(0.0, (target[j] - cumulative) / (j - i + 1))
-            hours = min(current_level, left)
-        hours = round(hours, 2)
-        plan.append(hours)
-        cumulative += hours
-
-    # Rounding: the last week with hours absorbs any cent left over
-    gap = round(total - sum(plan), 2)
-    if gap:
-        last = max(i for i, h in enumerate(plan) if h or i == m - 1)
-        plan[last] = round(plan[last] + gap, 2)
-    return plan

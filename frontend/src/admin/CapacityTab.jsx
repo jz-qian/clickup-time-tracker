@@ -3,12 +3,6 @@ import { adminApi, useAction, useAdminData } from "./adminData.js"
 import { addDays, fmtDate, fmtHours, fmtPct, isoDate, mondayOf, parseISO, ratio } from "./format.js"
 import { Legend, Loading, Notice, Stat } from "./ui.jsx"
 
-const ANSWERS = {
-  up: { symbol: "↑", label: "Open to more" },
-  same: { symbol: "–", label: "Happy as is" },
-  down: { symbol: "↓", label: "Fewer, please" },
-}
-
 /**
  * One bar for the company: billable hours, then non-billable hours, out of
  * the week's capacity, with the billable target marked on it.
@@ -198,8 +192,6 @@ function CapacityTab() {
                 <th className="num">Billable</th>
                 <th className="num">Used</th>
                 <th className="bar-col">This week</th>
-                <th>More tasks?</th>
-                <th>Last week</th>
               </tr>
             </thead>
             <tbody>
@@ -218,8 +210,6 @@ function CapacityTab() {
                       <CapacityBar capacity={person.hours_per_week} hours={person.hours} billable={person.billable_hours} targetRatio={targetRatio} size="small" />
                     )}
                   </td>
-                  <td><Answer value={person.preference} /></td>
-                  <td><Answer value={person.last_week_preference} /></td>
                 </tr>
               ))}
             </tbody>
@@ -228,12 +218,6 @@ function CapacityTab() {
       </section>
     </>
   )
-}
-
-function Answer({ value }) {
-  const answer = ANSWERS[value]
-  if (!answer) return <span className="muted small">No answer</span>
-  return <span className={`answer answer-${value}`}><b aria-hidden="true">{answer.symbol}</b> {answer.label}</span>
 }
 
 export default CapacityTab

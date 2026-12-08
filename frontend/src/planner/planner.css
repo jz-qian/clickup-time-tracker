@@ -310,3 +310,22 @@
 .planner details.attention > summary::-webkit-details-marker { display: none; }
 .planner details.attention > summary::before { content: "▸"; margin-right: 6px; color: var(--ink-3); }
 .planner details.attention[open] > summary::before { content: "▾"; }
+
+/* Drill-down */
+.planner .drill-filters label { display: inline-flex; align-items: center; gap: 6px; }
+.planner .drill-toolbar { align-items: center; margin: 4px 0 8px; }
+.planner .drill-toolbar .sub { margin: 0; }
+.planner .drill-table .week-head { vertical-align: bottom; line-height: 1.2; }
+.planner .drill-table .week-year { display: block; color: var(--ink-3); font-size: 0.7rem; font-weight: 500; }
+.planner .drill-table .total-col { border-right: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, var(--accent)); }
+.planner .drill-table .drill-level { margin-left: 8px; color: var(--ink-3); font-size: 0.7rem; font-weight: 500; letter-spacing: 0.02em; text-transform: uppercase; }
+.planner .drill-table .drill-tag { margin-left: 8px; color: var(--ink-3); font-size: 0.72rem; font-weight: 500; font-style: italic; }
+.planner .drill-table .tree-arrow { display: inline-block; width: 12px; }
+.planner .drill-table .tree-leaf { padding-left: 16px; }
+.planner .drill-table tbody tr:not(.total-row):hover td { background: color-mix(in srgb, var(--surface) 92%, var(--accent)); }
+
+/* People: role dropdown with "+ New role…" */
+.planner .role-new { display: flex; align-items: center; gap: 6px; }
+.planner .role-new input { min-width: 170px; }
+.planner .bad-select { border-color: var(--bad); color: var(--bad); }
+.planner .linkbtn.small { font-size: 0.78rem; }

@@ -87,14 +87,12 @@ def client(tmp_path, monkeypatch):
     from app.planner import db
     importlib.reload(db)
     db._initialized.clear()
-    from app.planner import sync, actuals, baseline, budget, forecast as pf, reports, staffing, routes as planner_routes
-    for module in (sync, actuals, baseline, budget, pf, reports, staffing, planner_routes):
+    from app.planner import sync, actuals, baseline, budget, forecast as pf, reports, routes as planner_routes
+    for module in (sync, actuals, baseline, budget, pf, reports, planner_routes):
         importlib.reload(module)
     from app.admin import hours, capacity, forecast, routes
     for module in (hours, capacity, forecast, routes):
         importlib.reload(module)
-    from app import team_routes
-    monkeypatch.setattr(team_routes, "AVAILABILITY_LOG_PATH", tmp_path / "availability.jsonl")
 
     from app.planner import sync as fresh_sync
     fresh_sync.store_sync(MEMBERS, fake_entries(), fake_tasks())

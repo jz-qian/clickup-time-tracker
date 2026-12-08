@@ -4,19 +4,17 @@ import HoursForecast from "../planner/HoursForecast.jsx"
 import NeedsAttention from "../planner/NeedsAttention.jsx"
 import Projects from "../planner/Projects.jsx"
 import ResourceLibrary from "../planner/ResourceLibrary.jsx"
-import StaffingPlan from "../planner/StaffingPlan.jsx"
 import { SubTabs } from "../planner/ui.jsx"
 import "../planner/planner.css"
 
-// The overview answers "can we take on more?"; the four numbered pages are
-// the staffing planner behind it (roles and people, project baselines,
-// hours against forecast, and who works on what).
+// The overview answers "can we take on more?"; the three numbered pages are
+// the planner behind it (roles and people, project baselines, and hours
+// against forecast).
 const PAGES = [
   { id: "overview", label: "Overview" },
   { id: "resources", no: "1", label: "Resource Library" },
   { id: "projects", no: "2", label: "Projects & Baseline" },
   { id: "hours", no: "3", label: "Hours & Forecast" },
-  { id: "staffing", no: "4", label: "Staffing Plan" },
 ]
 const PAGE_STORAGE_KEY = "clickup-time-tracker-forecast-page"
 
@@ -58,7 +56,6 @@ function ForecastTab() {
           {page === "resources" && <ResourceLibrary />}
           {page === "projects" && <Projects openProjectId={openProjectId} onOpenProject={setOpenProjectId} />}
           {page === "hours" && <HoursForecast />}
-          {page === "staffing" && <StaffingPlan />}
         </div>
       )}
     </>

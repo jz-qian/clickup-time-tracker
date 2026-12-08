@@ -12,7 +12,6 @@ from collections import defaultdict
 
 from app.planner import db
 from app.planner.weeks import add_weeks, this_week, to_date, week_of
-from app.team_routes import load_weekly_availability
 
 BILLABLE_TARGET = 0.8
 TREND_WEEKS = 12
@@ -49,15 +48,12 @@ def capacity_report(week=None):
     first_week = add_weeks(week, -(TREND_WEEKS - 1))
     totals = _hours_by_week_and_person(first_week, week)
     capacity = weekly_capacity()
-    answers = load_weekly_availability()
-    last_week = add_weeks(week, -1)
 
     people = []
     for person in db.query("SELECT * FROM people ORDER BY name COLLATE NOCASE"):
         hours, billable = totals[week].get(person["id"], [0.0, 0.0])
         if not person["in_clickup"] and not hours:
             continue
-        person_answers = answers.get(person["id"], {})
         people.append({
             "id": person["id"],
             "name": person["name"],
@@ -68,8 +64,6 @@ def capacity_report(week=None):
             "away": person["status"] in ("Inactive", "On leave"),
             "hours": round(hours, 2),
             "billable_hours": round(billable, 2),
-            "preference": (person_answers.get(week) or {}).get("preference"),
-            "last_week_preference": (person_answers.get(last_week) or {}).get("preference"),
         })
 
     trend = []
