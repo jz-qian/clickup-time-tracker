@@ -1,14 +1,19 @@
 """
-Automatic ClickUp sync for the admin pages.
+ClickUp sync (spec Step 1): pulls every workspace member, time entry and
+task (in the active spaces), keeps the raw entries, and creates people and
+client records for anything new. Never touches anything the admin typed
+(roles, projects, settings). Every admin tab reads this one copy.
 
-Pulls every workspace member, every time entry and every task in the active
-spaces into SQLite, so the admin pages are quick and always match ClickUp.
-Nobody has to press a button; the backend syncs:
-  - when it starts, then every `sync_interval_minutes` (default 15);
-  - when an admin opens the admin pages and the data is older than that;
-  - right away when ClickUp's webhook reports tracked time or task changes.
-Open admin pages reload themselves when a sync finishes. Each sync also
-rebuilds the archived clients summary in the background.
+Runs by itself, so nobody has to press a button:
+  - when the backend starts, then every `sync_interval_minutes` (default 15);
+  - when an admin opens the admin pages and the last sync is older than that;
+  - when ClickUp's webhook reports tracked time or task changes.
+After each sync, every applied forecast is re-run, the staffing plan
+allocation is rebuilt (spec 5.6) and the archived clients summary is
+rebuilt, with a log line of what changed.
+
+On a serverless host (Vercel) background threads stop between requests,
+so there's no schedule there: a stale page-open syncs inside the request.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -19,26 +24,30 @@ import os
 import threading
 
 from app import clickup
-from app.admin import db
+from app.planner import db
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SYNC_INTERVAL_MINUTES = 15
 HIDDEN_FOLDER_NAME = "hidden"
+DEFAULT_SYNC_INTERVAL_MINUTES = 15
+
+# Functions run after every sync (registered by the forecast and staffing
+# modules, which import this one)
+after_sync_hooks = []
 
 _sync_lock = threading.Lock()
 _rerun_requested = threading.Event()
 
-# ClickUp webhook events that can change hours, tasks or people
+# ClickUp webhook events that can change hours, projects or people
 SYNC_EVENTS = {
     "taskTimeTrackedUpdated",
     "taskCreated",
     "taskUpdated",
     "taskDeleted",
     "taskMoved",
+    "taskAssigneeUpdated",
     "taskStatusUpdated",
     "taskDueDateUpdated",
-    "taskAssigneeUpdated",
     "listCreated",
     "listUpdated",
     "listDeleted",
@@ -49,7 +58,8 @@ SYNC_EVENTS = {
 
 
 def auto_sync_enabled():
-    return os.getenv("ADMIN_AUTO_SYNC", os.getenv("PLANNER_AUTO_SYNC", "1")) != "0" and bool(clickup.token)
+    flag = os.getenv("ADMIN_AUTO_SYNC", os.getenv("PLANNER_AUTO_SYNC", "1"))
+    return flag != "0" and bool(clickup.token)
 
 
 def log(message):
@@ -62,7 +72,7 @@ def log(message):
 
 
 # --------------------------------------------------
-# Where hours belong: a client and a project
+# Where hours belong in ClickUp terms: a client and a project (List)
 # --------------------------------------------------
 
 def client_of(row):
@@ -82,39 +92,10 @@ def project_of(row):
     return "none", "No project"
 
 
-# --------------------------------------------------
-# Turning ClickUp data into rows
-# --------------------------------------------------
-
 def _ms_date(value):
     if value in (None, ""):
         return None
     return datetime.fromtimestamp(int(value) / 1000).date().isoformat()
-
-
-def entry_row(entry):
-    duration = int(entry.get("duration") or 0)
-    if duration <= 0:  # a timer still running
-        return None
-
-    location = entry.get("task_location") or {}
-    task = entry.get("task") if isinstance(entry.get("task"), dict) else {}
-
-    return {
-        "id": str(entry["id"]),
-        "person_id": str((entry.get("user") or {}).get("id") or "") or None,
-        "date": _ms_date(entry.get("start") or 0),
-        "hours": round(duration / clickup.MS_PER_HOUR, 4),
-        "billable": 1 if entry.get("billable") else 0,
-        "task_id": str(task.get("id") or "") or None,
-        "task_name": task.get("name"),
-        "list_id": str(location.get("list_id") or "") or None,
-        "list_name": location.get("list_name"),
-        "folder_id": str(location.get("folder_id") or "") or None,
-        "folder_name": location.get("folder_name"),
-        "space_id": str(location.get("space_id") or "") or None,
-        "space_name": location.get("space_name"),
-    }
 
 
 def task_row(task, space_names):
@@ -156,24 +137,41 @@ def fetch_tasks():
     return [task_row(task, space_names) for task in tasks]
 
 
-# --------------------------------------------------
-# Storing a sync
-# --------------------------------------------------
+def is_new_layout(entry):
+    """Folders are clients in the new layout; folderless lists are legacy."""
+    return bool(entry.get("folder_id")) and (entry.get("folder_name") or "").lower() != HIDDEN_FOLDER_NAME
 
-def _insert(connection, table, rows):
-    if not rows:
-        return
-    columns = list(rows[0])
-    connection.executemany(
-        f"INSERT OR REPLACE INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
-        [tuple(row[column] for column in columns) for row in rows],
+
+def _entry_row(entry):
+    duration = int(entry.get("duration") or 0)
+    if duration <= 0:  # a timer still running
+        return None
+
+    location = entry.get("task_location") or {}
+    task = entry.get("task") or {}
+    started = datetime.fromtimestamp(int(entry.get("start") or 0) / 1000)
+
+    return (
+        str(entry["id"]),
+        str((entry.get("user") or {}).get("id") or "") or None,
+        started.date().isoformat(),
+        round(duration / clickup.MS_PER_HOUR, 4),
+        1 if entry.get("billable") else 0,
+        str(location.get("list_id") or "") or None,
+        location.get("list_name"),
+        str(location.get("folder_id") or "") or None,
+        location.get("folder_name"),
+        str(location.get("space_id") or "") or None,
+        location.get("space_name"),
+        str(task.get("id") or "") or None if isinstance(task, dict) else None,
+        task.get("name") if isinstance(task, dict) else None,
     )
 
 
 def store_sync(members, raw_entries, task_rows=None):
-    """Write one sync's results. task_rows None keeps the stored tasks.
+    """Write one sync's results; task_rows None keeps the stored tasks.
     Split out so tests can feed it fake data."""
-    rows = [row for row in (entry_row(entry) for entry in raw_entries) if row]
+    rows = [row for row in (_entry_row(entry) for entry in raw_entries) if row]
 
     with db.transaction() as connection:
         known = {row["id"] for row in connection.execute("SELECT id FROM people")}
@@ -194,32 +192,61 @@ def store_sync(members, raw_entries, task_rows=None):
                     (person_id, name, member.get("clickup_email")),
                 )
 
-        # Someone with hours who has left the workspace still needs a name;
-        # they don't count toward capacity
+        # Someone with hours who has left the workspace still needs a record
         for row in rows:
-            person_id = row["person_id"]
-            if person_id and person_id not in seen:
+            person_id = row[1]
+            if person_id and person_id not in seen and person_id not in known:
+                # They don't count toward capacity
                 connection.execute(
                     "INSERT OR IGNORE INTO people (id, name, in_clickup, counts_toward_capacity) VALUES (?, ?, 0, 0)",
                     (person_id, f"Former member {person_id}"),
                 )
+                seen.add(person_id)
         connection.execute(
             f"UPDATE people SET in_clickup = 0 WHERE id NOT IN ({','.join('?' * len(seen)) or 'NULL'})",
             tuple(seen),
         )
 
         connection.execute("DELETE FROM entries")
-        _insert(connection, "entries", rows)
+        connection.executemany(
+            "INSERT OR REPLACE INTO entries (id, person_id, date, hours, billable, list_id, list_name, "
+            "folder_id, folder_name, space_id, space_name, task_id, task_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+
+        # A client per Folder (new layout) and per legacy Space
+        for row in rows:
+            entry = {"folder_id": row[7], "folder_name": row[8], "space_id": row[9]}
+            if is_new_layout(entry):
+                connection.execute(
+                    "INSERT OR IGNORE INTO clients (id, name, folder_id) VALUES (?, ?, ?)",
+                    (f"folder:{row[7]}", row[8] or row[7], row[7]),
+                )
+            elif row[9]:
+                linked = connection.execute(
+                    "SELECT 1 FROM clients WHERE legacy_space_id = ?", (row[9],)
+                ).fetchone()
+                if not linked:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO clients (id, name, legacy_space_id) VALUES (?, ?, ?)",
+                        (f"space:{row[9]}", row[10] or row[9], row[9]),
+                    )
 
         if task_rows is not None:
             connection.execute("DELETE FROM tasks")
-            _insert(connection, "tasks", task_rows)
+            if task_rows:
+                columns = list(task_rows[0])
+                connection.executemany(
+                    f"INSERT OR REPLACE INTO tasks ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                    [tuple(row[column] for column in columns) for row in task_rows],
+                )
 
     return {"entries": len(rows), "people": len(seen), "tasks": None if task_rows is None else len(task_rows)}
 
 
 def run_sync():
-    """Pull everything from ClickUp into the admin store."""
+    """Pull everything from ClickUp, then re-forecast and re-allocate."""
     if not _sync_lock.acquire(blocking=False):
         return {"skipped": "A sync is already running."}
 
@@ -241,11 +268,21 @@ def run_sync():
 
         message = f"Synced {counts['entries']} time entries for {counts['people']} people"
         message += f" and {counts['tasks']} tasks." if task_error is None else f"; tasks failed ({task_error})."
-        log(message)
+        messages = [message]
+        for hook in after_sync_hooks:
+            try:
+                message = hook()
+                if message:
+                    messages.append(message)
+            except Exception as error:
+                logger.exception("After-sync step failed")
+                messages.append(f"{hook.__name__} failed: {error}")
 
+        log(" ".join(messages))
         # Keep the archived clients summary current too
-        clickup.archive_dashboard_cache.refresh_in_background()
-        return counts
+        if not clickup.SERVERLESS:
+            clickup.archive_dashboard_cache.refresh_in_background()
+        return {**counts, "log": messages}
     except Exception as error:
         log(f"Sync failed: {error}")
         raise
@@ -275,7 +312,14 @@ def _background_sync():
 
 
 def sync_in_background():
-    """Start a sync without waiting. If one is running, run once more after it."""
+    """Start a sync without waiting. If one is running, run once more after it.
+    On a serverless host it runs in the request, since threads are stopped."""
+    if clickup.SERVERLESS:
+        try:
+            run_sync()
+        except Exception:
+            logger.exception("ClickUp sync failed")
+        return True
     if is_running():
         _rerun_requested.set()
         return False
@@ -296,7 +340,7 @@ def sync_if_stale():
 
 
 def handle_webhook(payload):
-    """A ClickUp webhook event: sync if it could change the admin data."""
+    """A ClickUp webhook event: sync if it could change the planner's data."""
     if payload.get("event") not in SYNC_EVENTS or not auto_sync_enabled():
         return False
     sync_in_background()
@@ -316,9 +360,11 @@ def _schedule_loop(stop):
 
 
 def start_schedule():
-    """Background sync while the backend runs. ADMIN_AUTO_SYNC=0 turns it off."""
-    if not auto_sync_enabled():
+    """Background sync while the backend runs. ADMIN_AUTO_SYNC=0 turns it off.
+    Not on a serverless host, which stops threads between requests."""
+    if not auto_sync_enabled() or clickup.SERVERLESS:
         return None
+
     stop = threading.Event()
     threading.Thread(target=_schedule_loop, args=(stop,), daemon=True).start()
     return stop

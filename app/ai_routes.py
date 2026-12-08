@@ -18,12 +18,15 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app import estimator
+from app.clickup import SERVERLESS
 from app import gemini_estimator
 
 
 @asynccontextmanager
 async def lifespan(_: APIRouter):
-    estimator.task_history_cache.refresh_in_background()
+    # A serverless host stops background threads, so build it on first use there
+    if not SERVERLESS:
+        estimator.task_history_cache.refresh_in_background()
     yield
 
 

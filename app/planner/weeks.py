@@ -19,5 +19,23 @@ def add_weeks(week, count):
     return (to_date(week) + timedelta(weeks=count)).isoformat()
 
 
+def weeks_between(first, last):
+    """Every Monday from first's week to last's week, inclusive."""
+    start, end = to_date(week_of(first)), to_date(week_of(last))
+    weeks = []
+    while start <= end:
+        weeks.append(start.isoformat())
+        start += timedelta(weeks=1)
+    return weeks
+
+
+def week_count(first, last):
+    return (to_date(week_of(last)) - to_date(week_of(first))).days // 7 + 1
+
+
 def this_week():
     return week_of(datetime.now().date())
+
+
+def today():
+    return datetime.now().date().isoformat()

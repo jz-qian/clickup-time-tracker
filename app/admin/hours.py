@@ -8,8 +8,8 @@ between "by person", "by project" and so on is instant.
 
 import json
 
-from app.admin import db
-from app.admin.sync import client_of, project_of
+from app.planner import db
+from app.planner.sync import client_of, project_of
 
 
 def _people():

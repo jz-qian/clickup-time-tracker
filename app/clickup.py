@@ -16,6 +16,17 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+# Serverless hosts (Vercel) have a read-only disk apart from /tmp, and stop
+# background threads between requests
+SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
+# Where accounts, sessions, logs and the admin database are kept. On a
+# serverless host /tmp is the only writable place, and it doesn't last.
+DATA_DIR = Path(
+    os.getenv("DATA_DIR")
+    or ("/tmp/clickup-time-tracker" if SERVERLESS else BASE_DIR / "data")
+)
+
 BASE_URL = "https://api.clickup.com/api/v2"
 
 token = os.getenv("CLICKUP_API_TOKEN")
@@ -32,7 +43,7 @@ def get_authorized_workspaces():
         "Content-Type": "application/json",
     }
 
-    resp = requests.get(f"{BASE_URL}/team/{workspace_id}", headers=headers)
+    resp = _session.get(f"{BASE_URL}/team/{workspace_id}", headers=headers, timeout=30)
     resp.raise_for_status()
     return resp.json()
 
@@ -67,29 +78,31 @@ def normalize_workspace_members(members):
     return normalized_members
 
 def get_spaces():
-    response = requests.get(
+    response = _session.get(
         f"{BASE_URL}/team/{workspace_id}/space",
         headers={
             "Authorization": token,
             "Content-Type": "application/json",
         },
+        timeout=30,
     )
     response.raise_for_status()
     return response.json()
 
 def get_lists(space_id):
-    response = requests.get(
+    response = _session.get(
         f"{BASE_URL}/space/{space_id}/list",
         headers={
             "Authorization": token,
             "Content-Type": "application/json",
         },
+        timeout=30,
     )
     response.raise_for_status()
     return response.json()
 
 def get_tasks(list_id):
-    response = requests.get(
+    response = _session.get(
         f"{BASE_URL}/list/{list_id}/task",
         headers={
             "Authorization": token,
@@ -98,6 +111,7 @@ def get_tasks(list_id):
         params={
             "subtasks": "true",
         },
+        timeout=30,
     )
 
     response.raise_for_status()
@@ -232,7 +246,7 @@ def summarize_project_time(project, time_entries):
 # summary per client: people and roles, hours, and moved deadlines.
 # ---------------------------------------------------------------------------
 
-DEADLINE_LOG_PATH = BASE_DIR / "data" / "deadline_changes.jsonl"
+DEADLINE_LOG_PATH = DATA_DIR / "deadline_changes.jsonl"
 
 # Names (lowercased) of a date custom field that holds a task's first deadline.
 ORIGINAL_DUE_FIELD_NAMES = {"original due date", "original deadline", "baseline due date"}

@@ -27,7 +27,7 @@ from pydantic import BaseModel
 import requests
 
 from app.clickup import (
-    BASE_DIR,
+    DATA_DIR,
     _clickup_delete,
     _clickup_get,
     _clickup_post,
@@ -45,8 +45,8 @@ from app.team_routes import (
 
 router = APIRouter()
 
-ACCOUNTS_PATH = BASE_DIR / "data" / "accounts.json"
-SESSIONS_PATH = BASE_DIR / "data" / "sessions.json"
+ACCOUNTS_PATH = DATA_DIR / "accounts.json"
+SESSIONS_PATH = DATA_DIR / "sessions.json"
 
 MIN_PASSWORD_LENGTH = 8
 SESSION_LIFETIME = timedelta(days=30)

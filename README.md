@@ -99,12 +99,30 @@ The admin side is five tabs along the top bar. The bar also shows when ClickUp w
   - Billable and non-billable hours fill the bar out of the week's capacity, with the 80% billable target marked.
   - Step back through earlier weeks, and see the last 12 weeks as columns against capacity and the target.
   - The table shows each person's hours this week and their "Want more tasks?" answers. Capacity is each person's hours per week (40 to start); change it there, or untick people who shouldn't count.
-- **Forecast**: can the team take on another project? It works like this:
-  1. Capacity each week is everyone's hours per week, from the Capacity tab.
-  2. Each current project keeps using its average hours per week from the last 4 weeks, until the due date of its last open ClickUp task. Type over either number to change it, and use **Reset to ClickUp** to undo.
-  3. Add a possible new project with its hours per week, start date and number of weeks. Ticked projects are added on top.
+- **Forecast**: can the team take on another project? It has an **Overview** and the four numbered staffing planner pages.
+  - **Overview** answers the question with a chart: the weekly workload before (grey) and after (blue) taking on new projects, against the capacity line and the 80% billable target. Above it, the busiest week and the weeks over capacity are compared, before and after. How the numbers are worked out is described under **How the forecast works** below.
+    - **Possible new projects**: add one with a name, an optional project type, total hours, a start date and a length in weeks. Total hours and weeks start at the typical past project's size and length. Projects set up as *prospective* in Projects & Baseline with a baseline appear here too. Ticked projects are added to "after". The ticks are shared with the Staffing Plan's prospective projects.
+    - **Current work**: every project with hours in the last 8 weeks, showing how it's forecast, hours so far, its recent weekly average, hours to go, its end date and the hours in view. Type over hours to go or the end date to change a project's forecast, and use **Reset** to undo.
+    - **What past projects tell us**: how many finished projects the forecast learned from, their typical length and size, and how they spread their hours from start to finish, overall and per project type.
+  - **1 Resource Library**: roles, people (role, hours per week, core or standby, status), project types and clients, with legacy data import.
+  - **2 Projects & Baseline**: project records linked to ClickUp Lists, with the baseline (from a project type's history, by role, or by hand), the budget and change orders.
+  - **3 Hours & Forecast**: actual hours by project, role, person and week, the drill-down, the manhour report, and the per-project forecast with its charts.
+  - **4 Staffing Plan**: assigns people to the forecast role demand and shows shortages.
 
-  The chart shows the weekly workload before (grey) and after (blue) the new projects, against the capacity line and the 80% billable target. Above it, the busiest week and the weeks over capacity are compared, before and after.
+  A collapsed **Needs attention** line above the four planner pages lists things to fix, such as people with no role or ClickUp Lists with no project record.
+
+  #### How the forecast works
+
+  The forecast learns from how past projects used their hours:
+
+  1. **Past projects.** A ClickUp List with no hours logged for 8 weeks counts as finished. Lists with at least 10 h over at least 2 weeks are kept. For each finished project, the forecast records what share of its hours had been used at each point from start to finish. Averaging these shares gives the typical shape, for example a slow start, a busy middle and a tail. The typical length and size come from the same projects. Planner project types with history projects get their own shape.
+  2. **Current projects.** For each project under way, the forecast works out how far through it is. The end is your end date if you typed one, otherwise the latest due date of its open ClickUp tasks, otherwise the typical length. It reads off the share of hours past projects had used by that point and scales up. For example, 40 h logged at a point where past projects were half done means about 40 h to go. Those hours are spread over the remaining weeks in the same shape. When a project has barely started (under 15% of the way), the typical size scaled to its length is used instead.
+  3. **Ongoing work.** A project that has run past the typical length with nothing due, or more than twice the typical length (a retainer), carries on at its last 4 weeks' average, until its due date if it has one.
+  4. **Planner projects.** A project with a baseline in Projects & Baseline, or an applied forecast in Hours & Forecast, uses that instead.
+  5. **New projects.** Their total hours are spread over their weeks in the shape of their project type, or the overall shape.
+  6. **Capacity.** Each week's capacity is everyone's hours per week. Former members, people unticked on the Capacity tab, and people marked Inactive or On leave in the Resource Library don't count.
+
+  Until any project has finished, hours to go are spread evenly.
 - **Archived clients**: one row per archived ClickUp space, with its dates, tasks done, hours, billable share, people, moved deadlines and late tasks. Search, sort, and open a client to see:
   - hours, the billable share, ClickUp estimates against logged hours, how long it ran and how often it was on time
   - hours, tasks and estimates per project (ClickUp List)
@@ -124,13 +142,25 @@ Nobody has to press a button. The backend copies people, time entries and tasks 
 
 Open admin tabs reload themselves when a sync finishes, and the archived clients summary is rebuilt after each sync. **Sync now** in the top bar is only for the impatient. The webhook needs a public address for the backend and `CLICKUP_WEBHOOK_SECRET`; on localhost, the schedule and page-open syncs cover it. If ClickUp's rate limit is hit, requests wait and retry.
 
-The synced copy, each person's hours per week and the forecast's projects are stored in SQLite at `data/admin.db` (gitignored; set `ADMIN_DB_PATH` to move it). ClickUp stays the source of truth: each sync replaces the copied data.
+The synced copy, each person's hours per week, the forecast's projects and everything typed into the planner are stored in one SQLite database at `data/planner.db` (gitignored; set `PLANNER_DB_PATH` to move it, or `DATA_DIR` to move all of `data/`). ClickUp stays the source of truth: each sync replaces the copied data.
 
 Notes:
 
 - Admin pages are behind the browser-side admin password, so the `/admin` API isn't access-controlled on its own. Keep the backend on a trusted network until real logins exist.
-- On a serverless host such as Vercel, `data/` isn't kept between requests. The admin pages need a backend with a persistent disk there.
 - Set `ADMIN_AUTO_SYNC=0` to turn off the automatic sync, for example while testing.
+- `GET /api/admin/health` (`/admin/health` locally) reports whether the ClickUp token and workspace are set, whether the data folder can be written, whether the backend thinks it's serverless, and when it last synced. It never shows secrets. Open it first when pages say they can't load.
+
+### Deploying on Vercel
+
+Vercel runs the backend as a serverless function. On Vercel the app:
+
+- keeps its data in `/tmp/clickup-time-tracker`, because the rest of the disk is read-only. Set `DATA_DIR` to change this.
+- runs no background threads. Instead it syncs with ClickUp when an admin page opens and the data is stale, when the ClickUp webhook calls, or on **Sync now**.
+- doesn't rebuild the archive or AI estimator caches at startup.
+
+Set `CLICKUP_API_TOKEN` and `CLICKUP_WORKSPACE_ID` in the Vercel project's environment variables. Don't set `VITE_API_URL` there unless the API is on another host: the frontend calls `/api` by default. A `VITE_API_URL` pointing at `http://127.0.0.1:8000` makes every request fail in the browser with "failed to fetch".
+
+`/tmp` on Vercel isn't kept between cold starts. Synced ClickUp data comes back with the next sync, but anything typed in is lost now and then. That includes roles, project records, baselines, people's hours per week, possible projects and member passwords. For those to last, run the backend on a host with a persistent disk (Render, Railway, Fly.io or a small VM), or move the database to a hosted one.
 
 ## Design
 
@@ -150,7 +180,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-`tests/test_admin.py` drives the admin API with fake ClickUp data. It covers the sync, the hours breakdown by date range, capacity and the billable target, the before-and-after forecast, the automatic sync triggers and the archived client summary.
+`tests/test_admin.py` drives the admin API with fake ClickUp data. It covers the sync, the hours breakdown by date range, capacity and the billable target, the history-based forecast (learning from finished projects, ongoing work, planner baselines and prospective projects), the health check, the automatic sync triggers and the archived client summary. `tests/test_planner.py` covers the four planner pages.
 
 ## How the app fetches data
 

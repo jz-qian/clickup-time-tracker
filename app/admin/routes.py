@@ -5,7 +5,9 @@ from datetime import date
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.admin import capacity, db, forecast, hours, sync
+from app.admin import capacity, forecast, hours
+from app.clickup import SERVERLESS, DATA_DIR, token, workspace_id
+from app.planner import db, sync
 
 router = APIRouter(prefix="/admin")
 
@@ -32,6 +34,7 @@ def status():
         "sync_running": sync.is_running(),
         "sync_interval_minutes": sync.interval_minutes(),
         "auto_sync": sync.auto_sync_enabled(),
+        "serverless": SERVERLESS,
         "sync_log": db.query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 10"),
     }
 
@@ -102,31 +105,32 @@ def get_forecast(weeks: int = forecast.DEFAULT_HORIZON_WEEKS):
 
 
 class ProjectPlanBody(BaseModel):
-    weekly_hours: float | None = None
+    hours_to_go: float | None = None
     end_date: str | None = None
 
 
-@router.put("/forecast/projects/{project_id}")
-def set_project_plan(project_id: str, body: ProjectPlanBody):
+@router.put("/forecast/projects/{list_id}")
+def set_project_plan(list_id: str, body: ProjectPlanBody):
     try:
-        forecast.set_project_plan(project_id, body.weekly_hours, _date_or_400(body.end_date, "End date"))
+        forecast.set_project_plan(list_id, body.hours_to_go, _date_or_400(body.end_date, "End date"))
     except forecast.ForecastError as error:
         raise HTTPException(status_code=400, detail=str(error))
-    return {"updated": project_id}
+    return {"updated": list_id}
 
 
 class ProspectBody(BaseModel):
     name: str
-    weekly_hours: float
+    total_hours: float
     start_date: str
     weeks: int
+    type_id: int | None = None
     included: bool = True
 
 
 @router.post("/forecast/prospects")
 def add_prospect(body: ProspectBody):
     try:
-        prospect_id = forecast.add_prospect(body.name, body.weekly_hours, body.start_date, body.weeks, body.included)
+        prospect_id = forecast.add_prospect(body.name, body.total_hours, body.start_date, body.weeks, body.type_id, body.included)
     except forecast.ForecastError as error:
         raise HTTPException(status_code=400, detail=str(error))
     return {"id": prospect_id}
@@ -135,7 +139,7 @@ def add_prospect(body: ProspectBody):
 @router.put("/forecast/prospects/{prospect_id}")
 def update_prospect(prospect_id: int, body: ProspectBody):
     try:
-        forecast.update_prospect(prospect_id, body.name, body.weekly_hours, body.start_date, body.weeks, body.included)
+        forecast.update_prospect(prospect_id, body.name, body.total_hours, body.start_date, body.weeks, body.type_id, body.included)
     except forecast.ForecastError as error:
         raise HTTPException(status_code=400, detail=str(error))
     return {"updated": prospect_id}
@@ -145,3 +149,44 @@ def update_prospect(prospect_id: int, body: ProspectBody):
 def delete_prospect(prospect_id: int):
     forecast.delete_prospect(prospect_id)
     return {"deleted": prospect_id}
+
+
+class IncludeBody(BaseModel):
+    included: bool
+
+
+@router.put("/forecast/planner-prospects/{project_id}")
+def include_planner_prospect(project_id: str, body: IncludeBody):
+    forecast.include_planner_prospect(project_id, body.included)
+    return {"updated": project_id}
+
+
+# --------------------------------------------------
+# Health check, for deployments
+# --------------------------------------------------
+
+@router.get("/health")
+def health():
+    """What the backend can see: settings present and the data folder
+    writable. Never returns secret values."""
+    writable = True
+    problem = None
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        probe = DATA_DIR / ".write-test"
+        probe.write_text("ok")
+        probe.unlink()
+        db.query_one("SELECT COUNT(*) AS n FROM entries")
+    except Exception as error:
+        writable = False
+        problem = str(error)
+    return {
+        "ok": bool(token and workspace_id and writable),
+        "clickup_token_set": bool(token),
+        "clickup_workspace_set": bool(workspace_id),
+        "data_dir": str(DATA_DIR),
+        "data_dir_writable": writable,
+        "data_problem": problem,
+        "serverless": SERVERLESS,
+        "last_sync_at": db.get_setting("last_sync_at") if writable else None,
+    }
