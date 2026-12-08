@@ -3,13 +3,15 @@ Company-wide capacity: how many hours the team has in a week, how many it
 logged, and how close billable hours came to the target (80% of capacity).
 
 Capacity is the sum of each counted person's hours per week (40 unless an
-admin changes it). The same weekly hours are used for earlier weeks.
+admin changes it, here or in the Resource Library). People marked Inactive
+or On leave there don't count. The same weekly hours are used for earlier
+weeks.
 """
 
 from collections import defaultdict
 
-from app.admin import db
-from app.admin.weeks import add_weeks, this_week, to_date, week_of
+from app.planner import db
+from app.planner.weeks import add_weeks, this_week, to_date, week_of
 from app.team_routes import load_weekly_availability
 
 BILLABLE_TARGET = 0.8
@@ -18,7 +20,8 @@ TREND_WEEKS = 12
 
 def counted_people():
     return db.query(
-        "SELECT * FROM people WHERE in_clickup = 1 AND counts_toward_capacity = 1"
+        "SELECT * FROM people WHERE in_clickup = 1 AND counts_toward_capacity = 1 "
+        "AND status NOT IN ('Inactive', 'On leave')"
     )
 
 
@@ -61,6 +64,8 @@ def capacity_report(week=None):
             "in_clickup": bool(person["in_clickup"]),
             "hours_per_week": person["hours_per_week"],
             "counts_toward_capacity": bool(person["counts_toward_capacity"]) and bool(person["in_clickup"]),
+            "status": person["status"],
+            "away": person["status"] in ("Inactive", "On leave"),
             "hours": round(hours, 2),
             "billable_hours": round(billable, 2),
             "preference": (person_answers.get(week) or {}).get("preference"),

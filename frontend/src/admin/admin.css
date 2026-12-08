@@ -819,3 +819,55 @@ td > .tag:first-child {
   margin: 0;
   border: 0;
 }
+
+/* Forecast: what past projects tell us */
+.history-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 1px;
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  background: var(--border);
+}
+
+.history-summary .stat {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+}
+
+/* Share of a project's hours in each tenth of its length */
+.shape-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 32px;
+  min-width: 120px;
+}
+
+.shape-bars > span {
+  display: flex;
+  align-items: flex-end;
+  flex: 1;
+  height: 100%;
+}
+
+.shape-bars i {
+  display: block;
+  width: 100%;
+  min-height: 1px;
+  background: var(--accent);
+}
+
+.data-table .shape-bars {
+  height: 20px;
+}
+
+.method {
+  white-space: nowrap;
+}
+
+.forecast-pages .subtabs {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+}

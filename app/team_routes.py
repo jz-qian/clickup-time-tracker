@@ -22,14 +22,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.clickup import (
-    BASE_DIR,
+    DATA_DIR,
     get_workspace_members,
     normalize_workspace_members,
 )
 
 router = APIRouter()
 
-AVAILABILITY_LOG_PATH = BASE_DIR / "data" / "availability.jsonl"
+AVAILABILITY_LOG_PATH = DATA_DIR / "availability.jsonl"
 PREFERENCES = {"up", "down", "same"}
 
 _log_lock = threading.Lock()

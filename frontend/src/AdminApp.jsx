@@ -7,6 +7,7 @@ import ForecastTab from "./admin/ForecastTab.jsx"
 import HoursTab from "./admin/HoursTab.jsx"
 import { SyncContext, adminApi } from "./admin/adminData.js"
 import { timeAgo } from "./admin/format.js"
+import PlannerProvider from "./planner/PlannerProvider.jsx"
 import "./admin/admin.css"
 
 const TABS = [
@@ -121,16 +122,18 @@ function AdminApp({ onSignOut }) {
         <button className="sign-out-button" onClick={onSignOut}>Sign out</button>
       </AppBar>
 
-      <main className="app-main admin">
-        {activeTab === "hours" && <HoursTab />}
-        {activeTab === "capacity" && <CapacityTab />}
-        {activeTab === "forecast" && <ForecastTab />}
-        {activeTab === "archive" && <ArchiveTab />}
-        {/* Kept mounted so the key and estimates survive switching tabs */}
-        <div hidden={activeTab !== "ai"}>
-          <AiEstimator />
-        </div>
-      </main>
+      <PlannerProvider syncedAt={sync.syncedAt}>
+        <main className="app-main admin">
+          {activeTab === "hours" && <HoursTab />}
+          {activeTab === "capacity" && <CapacityTab />}
+          {activeTab === "forecast" && <ForecastTab />}
+          {activeTab === "archive" && <ArchiveTab />}
+          {/* Kept mounted so the key and estimates survive switching tabs */}
+          <div hidden={activeTab !== "ai"}>
+            <AiEstimator />
+          </div>
+        </main>
+      </PlannerProvider>
     </SyncContext.Provider>
   )
 }
