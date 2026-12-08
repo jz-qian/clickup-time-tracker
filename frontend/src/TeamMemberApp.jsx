@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { apiFetch } from "./api.js"
+import AppBar from "./AppBar.jsx"
 import Calendar from "./Calendar.jsx"
 import { fromISODate, mondayOf } from "./calendarUtils.js"
 import { useLiveRefresh } from "./liveRefresh.js"
@@ -299,20 +300,14 @@ function TeamMemberApp({ session, onSignOut }) {
   useLiveRefresh(loadTasks)
 
   return (
-    <div className="dashboard member-dashboard">
-      <header className="dashboard-header">
-        <div className="dashboard-heading">
-          <p className="eyebrow">TIME TRACKING</p>
-          <h1>My Day</h1>
-        </div>
-        <div className="header-actions">
-          <span className="header-badge">{user.name}</span>
-          <button className="sign-out-button" onClick={onSignOut}>
-            Sign out
-          </button>
-        </div>
-      </header>
-
+    <>
+      <AppBar tabs={[{ id: "day", label: "My day" }]} active="day" label="Team member">
+        <span>{user.name}</span>
+        <button className="sign-out-button" onClick={onSignOut}>
+          Sign out
+        </button>
+      </AppBar>
+      <main className="app-main member-dashboard">
       <div className="member-layout">
         <Calendar token={token} tasks={openTasks} onUnauthorized={onSignOut} />
 
@@ -327,7 +322,8 @@ function TeamMemberApp({ session, onSignOut }) {
           />
         </aside>
       </div>
-    </div>
+      </main>
+    </>
   )
 }
 

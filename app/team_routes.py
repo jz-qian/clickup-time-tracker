@@ -6,8 +6,8 @@ up arrow (open to more), a down arrow (fewer), or a dash (happy as is).
 Weeks run Monday to Sunday and are named by their Monday's date. Answers
 are tracked week to week, so the admin page shows this week's answer next
 to earlier weeks'. Each submission is appended to
-a log file, and the admin page shows each member's latest answer next to the
-hours they've logged in ClickUp.
+a log file, and the admin Capacity tab shows each member's answer next to
+the hours they've logged in ClickUp.
 
 Signed-in team members submit through POST /me/availability
 (member_routes.py). The older POST /team/availability trusts the user id
@@ -23,9 +23,6 @@ from pydantic import BaseModel
 
 from app.clickup import (
     BASE_DIR,
-    CLICKUP_ROLE_NAMES,
-    _hours,
-    get_time_entries,
     get_workspace_members,
     normalize_workspace_members,
 )
@@ -147,73 +144,3 @@ def submit_availability(body: AvailabilityRequest):
         raise HTTPException(status_code=404, detail="Unknown team member.")
 
     return record_availability(body.clickup_user_id, body.preference, body.note)
-
-
-@router.get("/admin/team-capacity")
-def team_capacity(week_start: str | None = None):
-    """Hours per member, with this week's "Want more tasks?" answer and
-    earlier weeks'. `week_start` is the admin's local Monday."""
-    question_week = parse_week_start(week_start)
-    last_week = (question_week - timedelta(weeks=1)).isoformat()
-    weekly = load_weekly_availability()
-    members = normalize_workspace_members(get_workspace_members())
-    entries = get_time_entries().get("data", [])
-
-    now = datetime.now(tz=timezone.utc)
-    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start_ms = week_start.timestamp() * 1000
-    last_30_days_ms = (now - timedelta(days=30)).timestamp() * 1000
-
-    hours_by_user = {}
-    for entry in entries:
-        duration = int(entry.get("duration", 0) or 0)
-        if duration < 0:  # a timer that is still running
-            continue
-
-        user_id = str((entry.get("user") or {}).get("id"))
-        start = int(entry.get("start") or 0)
-        totals = hours_by_user.setdefault(user_id, {"week": 0, "last_30_days": 0, "all_time": 0})
-
-        totals["all_time"] += duration
-        if start >= last_30_days_ms:
-            totals["last_30_days"] += duration
-        if start >= week_start_ms:
-            totals["week"] += duration
-
-    people = []
-    for member in members:
-        user_id = member["clickup_user_id"]
-        totals = hours_by_user.get(user_id, {"week": 0, "last_30_days": 0, "all_time": 0})
-        answers = weekly.get(user_id, {})
-        latest = answers.get(question_week.isoformat())
-
-        people.append({
-            "clickup_user_id": user_id,
-            "name": member["clickup_username"] or member["clickup_email"] or "Unknown user",
-            "email": member["clickup_email"],
-            "role": member["actual_role"] or CLICKUP_ROLE_NAMES.get(member["clickup_role"]) or "",
-            "hours_this_week": _hours(totals["week"]),
-            "hours_last_30_days": _hours(totals["last_30_days"]),
-            "hours_all_time": _hours(totals["all_time"]),
-            "preference": latest["preference"] if latest else None,
-            "note": latest["note"] if latest else "",
-            "submitted_at": latest["submitted_at"] if latest else None,
-            "last_week_preference": (answers.get(last_week) or {}).get("preference"),
-            "history": availability_history(answers, question_week),
-        })
-
-    people.sort(key=lambda person: person["name"].lower())
-
-    return {
-        "generated_at": now.isoformat(),
-        "week_start": week_start.date().isoformat(),
-        "question_week_start": question_week.isoformat(),
-        "summary": {
-            "members": len(people),
-            "open_to_more": sum(1 for person in people if person["preference"] == "up"),
-            "not_open_to_more": sum(1 for person in people if person["preference"] == "down"),
-            "no_change": sum(1 for person in people if person["preference"] == "same"),
-            "no_response": sum(1 for person in people if person["preference"] is None),
-        },
-        "people": people,
-    }
