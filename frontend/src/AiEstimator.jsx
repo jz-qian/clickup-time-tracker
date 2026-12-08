@@ -129,182 +129,233 @@ function AiEstimator() {
   const addedHours = sumHours(projectAdded.map((task) => task.hours))
 
   return (
-    <div>
-      <h2>AI Agents</h2>
-
-      <h3>1. Connect</h3>
-      <p>
-        <label htmlFor="ai-key">Anthropic or Gemini API key </label>
-        <input
-          id="ai-key"
-          type="password"
-          autoComplete="off"
-          value={apiKey}
-          onChange={(event) => {
-            setApiKey(event.target.value)
-            setConnected(false)
-          }}
-          placeholder="Anthropic sk-ant-... or Gemini AIza..."
-        />{" "}
-        <button onClick={connect} disabled={connecting}>
-          {connecting ? "Connecting..." : "Connect"}
-        </button>
-      </p>
-      <p>
-        Supported: Anthropic (sk-ant-...) and Gemini (AIza...). Leave blank
-        to use a backend key. The key is only kept while this page is open.
-      </p>
-      {connected && (
-        <p>
-          Connected to {providerName}. {historySize} completed tasks with
-          tracked time available.
-        </p>
-      )}
-
-      {error && <p>Error: {error}</p>}
+    <div className="ai-estimator">
+      <section className="panel">
+        <div className="panel-header">
+          <h2><span className="step-no">1</span>Connect</h2>
+          {connected && (
+            <span className="muted small">
+              Connected to {providerName} · {historySize} completed tasks with tracked time
+            </span>
+          )}
+        </div>
+        <div className="panel-body">
+          <div className="form-row">
+            <label className="field grow">
+              <span>Anthropic or Gemini API key</span>
+              <input
+                id="ai-key"
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="Leave blank to use the server's key"
+              />
+            </label>
+            <button className="primary-button" onClick={connect} disabled={connecting}>
+              {connecting ? "Connecting…" : connected ? "Reconnect" : "Connect"}
+            </button>
+          </div>
+          <p className="muted small">
+            Supported: Anthropic (sk-ant-…) and Gemini (AIza…). The key is only
+            kept while this page is open.
+          </p>
+          {error && <p className="notice bad" role="alert">{error}</p>}
+        </div>
+      </section>
 
       {connected && (
         <>
-          <h3>2. Agent</h3>
-          <p>
-            <select
-              value={agentId}
-              onChange={(event) => {
-                setAgentId(event.target.value)
-                setEstimate(null)
-              }}
-            >
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>{" "}
-            {agents.find((agent) => agent.id === agentId)?.description}
-          </p>
-
-          <h3>3. Project</h3>
-          <p>
-            <select
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-            >
-              {projects.map((current) => (
-                <option key={current.id} value={current.id}>
-                  {current.name}
-                </option>
-              ))}
-            </select>
-          </p>
-
-          <h3>4. New task</h3>
-          <p>
-            <label htmlFor="ai-task-name">Task name </label>
-            <input
-              id="ai-task-name"
-              value={taskName}
-              onChange={(event) => setTaskName(event.target.value)}
-            />
-          </p>
-          <p>
-            <label htmlFor="ai-task-description">Description (optional)</label>
-            <br />
-            <textarea
-              id="ai-task-description"
-              rows={3}
-              cols={60}
-              value={taskDescription}
-              onChange={(event) => setTaskDescription(event.target.value)}
-            />
-          </p>
-          <p>
-            <button
-              onClick={runEstimate}
-              disabled={estimating || !agentId || !taskName.trim()}
-            >
-              {estimating ? "Estimating (this can take a minute)..." : "Estimate"}
-            </button>
-          </p>
+          <section className="panel">
+            <div className="panel-header">
+              <h2><span className="step-no">2</span>Describe the new task</h2>
+            </div>
+            <div className="panel-body">
+              <div className="form-row">
+                <label className="field">
+                  <span>Agent</span>
+                  <select
+                    value={agentId}
+                    onChange={(event) => {
+                      setAgentId(event.target.value)
+                      setEstimate(null)
+                    }}
+                  >
+                    {agents.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Project</span>
+                  <select
+                    value={projectId}
+                    onChange={(event) => setProjectId(event.target.value)}
+                  >
+                    {projects.map((current) => (
+                      <option key={current.id} value={current.id}>
+                        {current.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <p className="muted small">
+                {agents.find((agent) => agent.id === agentId)?.description}
+              </p>
+              <div className="form-row">
+                <label className="field grow">
+                  <span>Task name</span>
+                  <input
+                    id="ai-task-name"
+                    value={taskName}
+                    onChange={(event) => setTaskName(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="form-row">
+                <label className="field grow">
+                  <span>Description (optional)</span>
+                  <textarea
+                    id="ai-task-description"
+                    rows={3}
+                    value={taskDescription}
+                    onChange={(event) => setTaskDescription(event.target.value)}
+                  />
+                </label>
+              </div>
+              <button
+                className="primary-button"
+                onClick={runEstimate}
+                disabled={estimating || !agentId || !taskName.trim()}
+              >
+                {estimating ? "Estimating (this can take a minute)…" : "Estimate"}
+              </button>
+            </div>
+          </section>
 
           {estimate && (
-            <div>
-              <h3>Estimate for "{estimate.task_name}"</h3>
-
-              {estimate.projection.sample_size === 0 ? (
-                <p>No similar completed tasks were found.</p>
-              ) : (
-                <>
-                  <p>
-                    Average: {formatHours(estimate.projection.average_hours)}{" "}
-                    (from {estimate.projection.sample_size} similar tasks)
-                  </p>
-                  <p>
-                    Median: {formatHours(estimate.projection.median_hours)} —
-                    Range: {formatHours(estimate.projection.min_hours)} to{" "}
-                    {formatHours(estimate.projection.max_hours)}
-                  </p>
-                </>
+            <section className="panel">
+              <div className="panel-header">
+                <h2><span className="step-no">3</span>Estimate for “{estimate.task_name}”</h2>
+                {estimate.projection.average_hours !== null && project && (
+                  <button className="primary-button" onClick={addToProject}>
+                    Add {formatHours(estimate.projection.average_hours)} to {project.name}
+                  </button>
+                )}
+              </div>
+              <div className="panel-body">
+                {estimate.projection.sample_size === 0 ? (
+                  <p>No similar completed tasks were found.</p>
+                ) : (
+                  <div className="stat-row flush">
+                    <div className="stat">
+                      <span className="stat-label">Average</span>
+                      <span className="stat-value">{formatHours(estimate.projection.average_hours)}</span>
+                      <span className="stat-note">from {estimate.projection.sample_size} similar tasks</span>
+                    </div>
+                    <div className="stat">
+                      <span className="stat-label">Median</span>
+                      <span className="stat-value">{formatHours(estimate.projection.median_hours)}</span>
+                    </div>
+                    <div className="stat">
+                      <span className="stat-label">Range</span>
+                      <span className="stat-value">
+                        {formatHours(estimate.projection.min_hours)}–{formatHours(estimate.projection.max_hours)}
+                      </span>
+                    </div>
+                    <div className="stat">
+                      <span className="stat-label">Confidence</span>
+                      <span className="stat-value">{estimate.confidence}</span>
+                    </div>
+                  </div>
+                )}
+                <p><strong>Reasoning.</strong> {estimate.reasoning}</p>
+              </div>
+              {estimate.similar_tasks.length > 0 && (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Similar completed task</th>
+                        <th>Project</th>
+                        <th className="num">Hours</th>
+                        <th>Assigned</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {estimate.similar_tasks.map((task) => (
+                        <tr key={task.id}>
+                          <td>{task.name}</td>
+                          <td className="muted">
+                            {task.project}
+                            {task.list && ` › ${task.list}`}
+                          </td>
+                          <td className="num">{formatHours(task.hours)}</td>
+                          <td>
+                            {task.assignees.length === 0
+                              ? "Nobody"
+                              : task.assignees
+                                  .map((person) => `${person.name} (${person.role || "no role"})`)
+                                  .join(", ")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
-              <p>Confidence: {estimate.confidence}</p>
-              <p>Reasoning: {estimate.reasoning}</p>
-
-              <h4>Similar completed tasks</h4>
-              {estimate.similar_tasks.map((task) => (
-                <p key={task.id}>
-                  {task.name} ({task.project}
-                  {task.list && ` / ${task.list}`}) — {formatHours(task.hours)}{" "}
-                  — Assigned:{" "}
-                  {task.assignees.length === 0
-                    ? "nobody"
-                    : task.assignees
-                        .map(
-                          (person) =>
-                            `${person.name} (${person.role || "no role"})`
-                        )
-                        .join(", ")}
-                </p>
-              ))}
-
-              {estimate.projection.average_hours !== null && project && (
-                <button onClick={addToProject}>
-                  Add {formatHours(estimate.projection.average_hours)} to{" "}
-                  {project.name}
-                </button>
-              )}
-            </div>
+            </section>
           )}
 
           {project && (
-            <div>
-              <h3>Projected total for {project.name}</h3>
-              <p>Hours logged so far: {formatHours(project.logged_hours)}</p>
-              <p>
-                Remaining ClickUp estimates on open tasks:{" "}
-                {formatHours(project.open_remaining_estimate_hours)} (
-                {project.open_task_count} open tasks)
-              </p>
-              <p>New tasks estimated here: {formatHours(addedHours)}</p>
-              {projectAdded.map((task) => (
-                <p key={task.id}>
-                  — {task.name}: {formatHours(task.hours)}{" "}
-                  <button onClick={() => removeFromProject(task.id)}>
-                    Remove
-                  </button>
-                </p>
-              ))}
-              <p>
-                <strong>
-                  Projected total:{" "}
-                  {formatHours(
-                    sumHours([
-                      project.logged_hours,
-                      project.open_remaining_estimate_hours,
-                      addedHours,
-                    ])
-                  )}
-                </strong>
-              </p>
-            </div>
+            <section className="panel">
+              <div className="panel-header">
+                <h2>Projected total for {project.name}</h2>
+              </div>
+              <div className="panel-body">
+                <div className="stat-row flush">
+                  <div className="stat">
+                    <span className="stat-label">Logged so far</span>
+                    <span className="stat-value">{formatHours(project.logged_hours)}</span>
+                  </div>
+                  <div className="stat">
+                    <span className="stat-label">Open task estimates</span>
+                    <span className="stat-value">{formatHours(project.open_remaining_estimate_hours)}</span>
+                    <span className="stat-note">{project.open_task_count} open tasks</span>
+                  </div>
+                  <div className="stat">
+                    <span className="stat-label">New tasks added here</span>
+                    <span className="stat-value">{formatHours(addedHours)}</span>
+                  </div>
+                  <div className="stat good">
+                    <span className="stat-label">Projected total</span>
+                    <span className="stat-value">
+                      {formatHours(
+                        sumHours([
+                          project.logged_hours,
+                          project.open_remaining_estimate_hours,
+                          addedHours,
+                        ])
+                      )}
+                    </span>
+                  </div>
+                </div>
+                {projectAdded.length > 0 && (
+                  <ul className="plain-list">
+                    {projectAdded.map((task) => (
+                      <li key={task.id}>
+                        {task.name}: {formatHours(task.hours)}{" "}
+                        <button className="link-button" onClick={() => removeFromProject(task.id)}>
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
           )}
         </>
       )}

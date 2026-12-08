@@ -77,83 +77,71 @@ Notes:
 - The app opens on a sign-in screen. Team members enter their name exactly as it appears in ClickUp (or their ClickUp email). The first time, they create a password (at least 8 characters); after that they sign in with it. Whoever sets a name's password first owns it, so to reset a member's password, delete their entry from `data/accounts.json`. Passwords are stored hashed with scrypt; accounts and sessions live in `data/` (gitignored).
 - Admins open **Sign in as admin** and enter the admin password. It is empty by default; set `VITE_ADMIN_PASSWORD` in `frontend/.env` to require one. That check runs in the browser, so it separates the two views but is not real access control.
 - The team member page shows the day calendar with two boxes beside it (below it on narrow screens):
-  - **Want more tasks?**, asked once a week (Monday to Sunday) with ↑ (open to more), – (happy as is) and ↓ (fewer). The box is highlighted until this week is answered, and shows the answers for earlier weeks. The admin **Team Capacity** tab shows each member's answer this week, last week, and over the past eight weeks.
+  - **Want more tasks?**, asked once a week (Monday to Sunday) with ↑ (open to more), – (happy as is) and ↓ (fewer). The box is highlighted until this week is answered, and shows the answers for earlier weeks. The admin **Capacity** tab shows each member's answer this week and last week.
   - **Assigned tasks**: the open ClickUp tasks assigned to that member, oldest first, with their space and list. Ticking a task marks it complete in ClickUp (it moves to the list's "closed" status, or its "done" status if there is no closed one); **Undo** puts it back in the status it had.
 - The member page stays live without reloading: while it's on screen it re-checks ClickUp every 30 seconds (and right away when you switch back to the tab), so new deadlines, newly assigned tasks and time logged in ClickUp show up on their own. ClickUp webhooks could push changes instantly instead, but they need a public web address, not a backend on localhost.
 - The calendar has **Day**, **Week** and **Month** views (the choice is remembered in the browser). The member's ClickUp task deadlines show in every view like all-day events, red once overdue; click one to open the task in ClickUp. In the month view each day shows its deadlines, total time tracked and first few entries; click a date to open that day.
 - Click an empty spot on the calendar (or **+ Track time**) and a popover opens beside it, with an arrow pointing at the spot; nothing is added to the calendar until you save to log a block of time. Each block is for one of your assigned ClickUp tasks (required), and the task name is its title; the **Space** field shows the task's ClickUp space and filters the task list. Add details, adjust the times and mark it billable, or click a block to edit it. To delete an entry, click it and press **Delete** (or the Delete key); an **Undo** notice appears for a few seconds. Timers still running in ClickUp can be deleted the same way. Clicking a green activity stretch prefills its times.
-- Every block is a real ClickUp time entry on the chosen task, logged for that member, so it counts in ClickUp and on the admin dashboard (reload the admin page to see new time). The calendar reads the member's time entries back from ClickUp, so time logged in ClickUp directly shows up too; timers still running in ClickUp show up to now and are stopped or edited in ClickUp. Logging time for other people needs `CLICKUP_API_TOKEN` to belong to a ClickUp Workspace Owner or Admin.
+- Every block is a real ClickUp time entry on the chosen task, logged for that member, so it counts in ClickUp and on the admin pages (they pick it up at the next sync). The calendar reads the member's time entries back from ClickUp, so time logged in ClickUp directly shows up too; timers still running in ClickUp show up to now and are stopped or edited in ClickUp. Logging time for other people needs `CLICKUP_API_TOKEN` to belong to a ClickUp Workspace Owner or Admin.
 - The thin green bar on the right edge of the calendar shows when the computer was in use: it stays green the whole time the app is open in a tab, focused or not. In Chrome or Edge, the app asks on the first click to use the browser's Idle Detection API (also available from **Track the whole computer**); once allowed, the bar pauses after 10 minutes with no activity anywhere on the computer, with those idle 10 minutes cut off, and stops right away when the screen locks. A closed tab or sleeping computer records nothing. Activity is stored in that browser's `localStorage` for 30 days.
 
-## Admin planner (forecasting, hours breakdown and staffing)
+## Admin pages
 
-The admin site has four numbered tabs modelled on the Project Staffing Planner (F180), built to the *Time Tracking Admin: Forecasting & Hours Breakdown* spec. The Time Tracking tab (the admin home) also starts with a **Needs attention** panel.
+The admin side is five tabs along the top bar. The bar also shows when ClickUp was last synced.
 
-- **Automatic ClickUp sync.** Nobody has to press a button. The backend syncs:
-  - when it starts, and then every 15 minutes (changeable on the admin home; 0 turns it off)
-  - whenever an admin opens the admin pages and the data is older than that
-  - right away when ClickUp's webhook reports tracked time or task changes
+- **Hours**: every hour tracked in ClickUp.
+  - Filter by date range (this week, last week, this or last month, last 30 or 90 days, this or last quarter, this or last year, all time, or custom dates), client, project, person, billable or non-billable, and a text search.
+  - Totals: total, billable and non-billable hours, and the billable share against the 80% target.
+  - Group the table by person, project, client or task, then open any row to break it down by a second one (for example a project's hours by person). Click a column to sort.
+  - Grouping by task shows each task's ClickUp status, due date and estimate; tick **Include tasks with no hours** to see every synced task.
+  - **Export CSV** downloads what's on screen.
+- **Capacity**: the company-wide week on one bar.
+  - Billable and non-billable hours fill the bar out of the week's capacity, with the 80% billable target marked.
+  - Step back through earlier weeks, and see the last 12 weeks as columns against capacity and the target.
+  - The table shows each person's hours this week and their "Want more tasks?" answers. Capacity is each person's hours per week (40 to start); change it there, or untick people who shouldn't count.
+- **Forecast**: can the team take on another project? It works like this:
+  1. Capacity each week is everyone's hours per week, from the Capacity tab.
+  2. Each current project keeps using its average hours per week from the last 4 weeks, until the due date of its last open ClickUp task. Type over either number to change it, and use **Reset to ClickUp** to undo.
+  3. Add a possible new project with its hours per week, start date and number of weeks. Ticked projects are added on top.
 
-  Open admin pages refresh themselves when a sync finishes. The webhook needs a public address for the backend and `CLICKUP_WEBHOOK_SECRET`; on localhost, the schedule and page-open syncs cover it.
-- **Needs attention** (spec 1.5): when the last sync ran, the sync interval, an optional **Sync now** link, and a list of what needs fixing:
-  - people with hours but no role
-  - ClickUp Lists with hours but no project record
-  - hours outside a project's dates
-  - inactive people with recent hours
+  The chart shows the weekly workload before (grey) and after (blue) the new projects, against the capacity line and the 80% billable target. Above it, the busiest week and the weeks over capacity are compared, before and after.
+- **Archived clients**: one row per archived ClickUp space, with its dates, tasks done, hours, billable share, people, moved deadlines and late tasks. Search, sort, and open a client to see:
+  - hours, the billable share, ClickUp estimates against logged hours, how long it ran and how often it was on time
+  - hours, tasks and estimates per project (ClickUp List)
+  - each person's role, tasks, hours and share
+  - every deadline that moved or was missed, with the original deadline, the final deadline, how far and how often it moved, and when the task was finished
 
-  After every sync, applied forecasts are re-run and the staffing allocation is rebuilt; a line in the sync log says what changed.
-- **1 Resource Library**
-  - **Roles**: name, code, group levels 1–3.
-  - **People**: one per ClickUp user, with:
-    - a main role with effective dates, so old hours stay on the old role
-    - "also can do" roles, status, core member, employee or contractor
-    - hours per week and a home project
-  - **Project types**: add, rename and merge; each shows how many history projects it's built from.
-  - **Clients & legacy data**:
-    - a cutover date per client
-    - linking a legacy Space to its Folder client
-    - "Create history project from dates"
-    - legacy team List → role mapping, which drives role suggestions
-- **2 Projects & Baseline**
-  - The project library, with forecast finish, FAC, variance and average/peak FTE.
-  - "Set up" for ClickUp campaigns that have no project record yet.
-  - Buttons: Won → Existing and Move to prospective.
-  - Per project:
-    - **Project**: the record.
-    - **Baseline**: build from the project type, the client's past campaigns, past projects picked by hand, estimate by role (standard S-curve, front-loaded, back-loaded and flat shapes) or a Role/Week/Hours spreadsheet; preview, then replace all or only those roles; edit any week or role total.
-    - **Budget**: original, approved, current and pending hours per role.
-    - **Change orders**: with CSV download/upload.
-- **3 Hours & Forecast**
-  - **Actual hours**: project × role × person × week, billable and non-billable. Sort, filter, resize, export, and adjustment lines.
-  - **Drill-down**: project → group → role → person by week, in hours or FTE.
-  - **Manhour report**:
-    - pick the fields and drag columns to reorder them
-    - group by project, role or group level
-    - export to CSV, print or save as PDF, and save as a favorite
-  - **Forecast & charts**:
-    - methods: remaining budget, typed hours to go, or the staffing plan
-    - leave roles out of the forecast
-    - Apply forecast, Back to original plan and Re-forecast all
-    - weekly and cumulative charts of baseline, actual and forecast
-- **4 Staffing Plan**
-  - Settings.
-  - Run allocation, Save as staffing plan, and Re-run with minimum changes.
-  - Tiles: coverage, unfilled, idle, standby and re-mobilizations.
-  - A **What to do** list, with **Approve take-over** buttons for core people who are free.
-  - The week-by-week grid:
-    - hand-typed cells are outlined and kept fixed
-    - **Assign** on unfilled rows
-    - cells over a person's weekly hours turn red
-  - Plan vs forecast, with manual hours to go per role.
-  - CSV export and re-import.
+  The original deadline comes from ClickUp's webhook (`taskDueDateUpdated`), or from an "Original Due Date" custom field.
+- **AI estimator**: estimates a new task's hours from similar completed tasks.
 
-All of this is stored in SQLite at `data/planner.db` (gitignored; set `PLANNER_DB_PATH` to move it). SQLite is built into Python, so nothing extra is installed. ClickUp stays the source of truth for hours: the sync replaces the raw entries each time, and corrections are kept apart as adjustment lines.
+### Automatic ClickUp sync
+
+Nobody has to press a button. The backend copies people, time entries and tasks from ClickUp:
+
+- when it starts, then every 15 minutes
+- whenever an admin opens the admin pages and the data is older than that
+- right away when ClickUp's webhook reports tracked time or task changes
+
+Open admin tabs reload themselves when a sync finishes, and the archived clients summary is rebuilt after each sync. **Sync now** in the top bar is only for the impatient. The webhook needs a public address for the backend and `CLICKUP_WEBHOOK_SECRET`; on localhost, the schedule and page-open syncs cover it. If ClickUp's rate limit is hit, requests wait and retry.
+
+The synced copy, each person's hours per week and the forecast's projects are stored in SQLite at `data/admin.db` (gitignored; set `ADMIN_DB_PATH` to move it). ClickUp stays the source of truth: each sync replaces the copied data.
 
 Notes:
 
-- Admin pages are behind the same browser-side admin password as the rest of the admin site, so the `/planner` API isn't access-controlled on its own. Keep the backend on a trusted network until real logins exist.
-- On a serverless host such as Vercel, `data/` isn't kept between requests. The planner needs a backend with a persistent disk, or a database server, there.
-- Set `PLANNER_AUTO_SYNC=0` to turn off the background ClickUp sync, for example while testing.
+- Admin pages are behind the browser-side admin password, so the `/admin` API isn't access-controlled on its own. Keep the backend on a trusted network until real logins exist.
+- On a serverless host such as Vercel, `data/` isn't kept between requests. The admin pages need a backend with a persistent disk there.
+- Set `ADMIN_AUTO_SYNC=0` to turn off the automatic sync, for example while testing.
+
+## Design
+
+Every page uses the same design tokens, in `frontend/src/index.css`:
+
+- one system typeface
+- one accent blue, which also marks billable hours (a lighter blue marks non-billable)
+- neutral greys, and green, amber and red only where they mean something
+- square corners
+
+Shared pieces such as the top bar, panels, buttons, form fields, tables and stat tiles live in `App.css` (and `admin/admin.css` for the admin tabs), so new pages pick up the same look.
 
 ## Tests
 
@@ -162,13 +150,12 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-`tests/test_planner.py` drives the planner end to end with fake ClickUp data. It covers the sync, roles with effective dates, baselines from history, budgets and change orders, forecasts, staffing, legacy history ranges and adjustment lines.
+`tests/test_admin.py` drives the admin API with fake ClickUp data. It covers the sync, the hours breakdown by date range, capacity and the billable target, the before-and-after forecast, the automatic sync triggers and the archived client summary.
 
 ## How the app fetches data
 
-- The frontend requests spaces from `GET /spaces` on the backend.
-- For each space it requests `GET /spaces/{space_id}/lists` to load lists.
-- For each list it requests `GET /lists/{list_id}/tasks` to load tasks, then groups subtasks under parent tasks.
+- Team member pages call ClickUp through the backend (`/me/...`) and re-check every 30 seconds.
+- Admin pages read the backend's synced copy of ClickUp (`/admin/...`), which the backend keeps current by itself (see **Automatic ClickUp sync**). The archived clients summary comes from `GET /archive-dashboard`.
 
 ## Troubleshooting
 

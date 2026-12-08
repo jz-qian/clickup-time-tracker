@@ -18,15 +18,15 @@ from app.clickup import (
 from app.ai_routes import router as ai_router
 from app.team_routes import router as team_router
 from app.member_routes import router as member_router
-from app.planner import sync as planner_sync
-from app.planner.routes import router as planner_router
+from app.admin import sync as admin_sync
+from app.admin.routes import router as admin_router
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     archive_dashboard_cache.refresh_in_background()
-    # Scheduled ClickUp sync for the admin planner
-    stop_sync = planner_sync.start_schedule()
+    # Scheduled ClickUp sync for the admin pages
+    stop_sync = admin_sync.start_schedule()
     yield
     if stop_sync:
         stop_sync.set()
@@ -44,7 +44,7 @@ async def strip_api_prefix(request: Request, call_next):
 app.include_router(ai_router)
 app.include_router(team_router)
 app.include_router(member_router)
-app.include_router(planner_router)
+app.include_router(admin_router)
 
 
 app.add_middleware(
@@ -116,6 +116,6 @@ async def clickup_webhook(request: Request):
     recorded = record_deadline_changes(payload)
     if recorded:
         archive_dashboard_cache.refresh_in_background()
-    # New tracked time or task changes: refresh the admin planner's data
-    planner_sync.handle_webhook(payload)
+    # New tracked time or task changes: refresh the admin pages' data
+    admin_sync.handle_webhook(payload)
     return {"recorded": recorded}

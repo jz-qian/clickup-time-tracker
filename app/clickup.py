@@ -256,16 +256,29 @@ _session = requests.Session()
 _session.mount("https://", HTTPAdapter(pool_maxsize=MAX_PARALLEL_REQUESTS * 2))
 
 
+# Retries after ClickUp's rate limit (HTTP 429) before giving up
+RATE_LIMIT_RETRIES = 4
+
+
 def _clickup_get(path, params=None):
-    response = _session.get(
-        f"{BASE_URL}{path}",
-        headers={
-            "Authorization": token,
-            "Content-Type": "application/json",
-        },
-        params=params,
-        timeout=30,
-    )
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        response = _session.get(
+            f"{BASE_URL}{path}",
+            headers={
+                "Authorization": token,
+                "Content-Type": "application/json",
+            },
+            params=params,
+            timeout=30,
+        )
+        if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+            break
+        # ClickUp says when the limit resets (Unix seconds); otherwise back off
+        reset = response.headers.get("X-RateLimit-Reset")
+        wait = 2 ** attempt
+        if reset and reset.isdigit():
+            wait = min(max(int(reset) - time.time(), 1), 60)
+        time.sleep(wait)
     response.raise_for_status()
     return response.json()
 
@@ -537,6 +550,20 @@ def summarize_archived_client(space, lists, tasks, time_entries, members_by_id, 
     billable_ms = 0
     activity_dates = []
 
+    # Per project (ClickUp List): hours, tasks and estimates
+    projects = {}
+
+    def project(list_id, name):
+        key = str(list_id or "none")
+        if key not in projects:
+            projects[key] = {
+                "id": key, "name": name or "No list", "total_ms": 0, "billable_ms": 0,
+                "tasks": 0, "completed": 0, "estimate_ms": 0,
+            }
+        elif name and projects[key]["name"] == "No list":
+            projects[key]["name"] = name
+        return projects[key]
+
     for entry in time_entries:
         duration = int(entry.get("duration", 0) or 0)
         if duration < 0:  # a timer that is still running
@@ -546,21 +573,34 @@ def summarize_archived_client(space, lists, tasks, time_entries, members_by_id, 
         contributor["total_ms"] += duration
         total_ms += duration
 
+        location = entry.get("task_location") or {}
+        entry_project = project(location.get("list_id"), location.get("list_name"))
+        entry_project["total_ms"] += duration
+
         if entry.get("billable"):
             contributor["billable_ms"] += duration
             billable_ms += duration
+            entry_project["billable_ms"] += duration
 
         activity_dates.append(_to_ms(entry.get("start")))
 
     deadline_changes = []
     completed = 0
+    estimate_ms = 0
 
     for task in tasks:
         for assignee in task.get("assignees", []):
             person(assignee)["tasks_assigned"] += 1
 
+        task_project = project((task.get("list") or {}).get("id"), (task.get("list") or {}).get("name"))
+        task_project["tasks"] += 1
+        task_estimate = int(task.get("time_estimate") or 0)
+        task_project["estimate_ms"] += task_estimate
+        estimate_ms += task_estimate
+
         if (task.get("status") or {}).get("type") == "closed" or task.get("date_done"):
             completed += 1
+            task_project["completed"] += 1
 
         activity_dates.append(_to_ms(task.get("date_created")))
         activity_dates.append(_to_ms(task.get("date_closed")))
@@ -591,6 +631,8 @@ def summarize_archived_client(space, lists, tasks, time_entries, members_by_id, 
         })
 
     activity_dates = [date for date in activity_dates if date]
+    with_due_date = [task for task in tasks if task.get("due_date")]
+    late_count = sum(1 for d in deadline_changes if d["finished_late"])
 
     return {
         "id": space["id"],
@@ -604,10 +646,26 @@ def summarize_archived_client(space, lists, tasks, time_entries, members_by_id, 
         "billable_hours": _hours(billable_ms),
         "non_billable_hours": _hours(total_ms - billable_ms),
         "task_tracked_hours": _hours(task_tracked_ms),
+        "estimated_hours": _hours(estimate_ms),
+        "tasks_with_due_date": len(with_due_date),
+        "on_time_rate": round(1 - late_count / len(with_due_date), 3) if with_due_date else None,
+        "projects": [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "hours": _hours(p["total_ms"]),
+                "billable_hours": _hours(p["billable_ms"]),
+                "non_billable_hours": _hours(p["total_ms"] - p["billable_ms"]),
+                "task_count": p["tasks"],
+                "completed_task_count": p["completed"],
+                "estimated_hours": _hours(p["estimate_ms"]),
+            }
+            for p in sorted(projects.values(), key=lambda p: p["total_ms"], reverse=True)
+        ],
         "people": people_summary,
         "deadline_changes": deadline_changes,
         "moved_deadline_count": sum(1 for d in deadline_changes if d["times_moved"]),
-        "late_task_count": sum(1 for d in deadline_changes if d["finished_late"]),
+        "late_task_count": late_count,
     }
 
 
