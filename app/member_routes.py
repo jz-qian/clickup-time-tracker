@@ -8,26 +8,24 @@ data: the tasks assigned to them, and the time they track on their day calendar.
 
 Tracked time is stored in ClickUp as time entries on the chosen task, so it
 shows up everywhere ClickUp time does, including the admin dashboard.
-Accounts and sessions are stored as JSON files in data/.
-Whoever sets a name's password first owns it, so delete that member's
-entry in data/accounts.json to let them set it again.
+Accounts and sessions are handled in member_auth.py. Whoever sets a name's
+password first owns it; delete that member's account to let them set it
+again.
 """
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import hmac
-import json
 import secrets
-import threading
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 import requests
 
+from app import member_auth
 from app.clickup import (
-    DATA_DIR,
     _clickup_delete,
     _clickup_get,
     _clickup_post,
@@ -39,13 +37,7 @@ from app.clickup import (
 
 router = APIRouter()
 
-ACCOUNTS_PATH = DATA_DIR / "accounts.json"
-SESSIONS_PATH = DATA_DIR / "sessions.json"
-
 MIN_PASSWORD_LENGTH = 8
-SESSION_LIFETIME = timedelta(days=30)
-
-_store_lock = threading.Lock()
 
 
 @contextmanager
@@ -80,51 +72,11 @@ def clickup_errors(action):
 
 
 # --------------------------------------------------
-# JSON file storage
-# --------------------------------------------------
-
-def _read_json(path):
-    if not path.exists():
-        return {}
-    with path.open() as json_file:
-        return json.load(json_file)
-
-
-def _write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_suffix(".tmp")
-    with temporary_path.open("w") as json_file:
-        json.dump(data, json_file, indent=2)
-    temporary_path.replace(path)
-
-
-# --------------------------------------------------
 # Passwords and sessions
 # --------------------------------------------------
 
 def _hash_password(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
-
-
-def _new_session(clickup_user_id):
-    token = secrets.token_urlsafe(32)
-    now = datetime.now(tz=timezone.utc)
-
-    with _store_lock:
-        sessions = _read_json(SESSIONS_PATH)
-        # Drop expired sessions while we're here
-        sessions = {
-            key: session
-            for key, session in sessions.items()
-            if datetime.fromisoformat(session["expires_at"]) > now
-        }
-        sessions[token] = {
-            "clickup_user_id": clickup_user_id,
-            "expires_at": (now + SESSION_LIFETIME).isoformat(),
-        }
-        _write_json(SESSIONS_PATH, sessions)
-
-    return token
 
 
 def _normalize_name(name):
@@ -173,21 +125,12 @@ def current_member(authorization: str = Header(default="")):
     if not token:
         raise HTTPException(status_code=401, detail="Sign in first.")
 
-    with _store_lock:
-        session = _read_json(SESSIONS_PATH).get(token)
-
-    if not session or datetime.fromisoformat(session["expires_at"]) <= datetime.now(tz=timezone.utc):
+    # A signed token, checked without any lookup, so it works on whichever
+    # serverless instance the request lands on
+    member = member_auth.read_session(token)
+    if not member:
         raise HTTPException(status_code=401, detail="Your session has expired. Sign in again.")
-
-    account = _read_json(ACCOUNTS_PATH).get(session["clickup_user_id"])
-    if not account:
-        raise HTTPException(status_code=401, detail="Sign in again.")
-
-    return {
-        "clickup_user_id": session["clickup_user_id"],
-        "name": account["name"],
-        "email": account.get("email"),
-    }
+    return member
 
 
 class NameRequest(BaseModel):
@@ -203,7 +146,7 @@ class PasswordRequest(BaseModel):
 def lookup(body: NameRequest):
     """Whether a name matches a ClickUp member, and if they've set a password."""
     member = _find_member(body.name)
-    account = _read_json(ACCOUNTS_PATH).get(member["clickup_user_id"])
+    account = member_auth.get_account(member["clickup_user_id"])
 
     return {"user": _public_user(member), "has_password": bool(account)}
 
@@ -221,30 +164,27 @@ def set_up_password(body: PasswordRequest):
     user = _public_user(member)
     salt = secrets.token_bytes(16)
 
-    with _store_lock:
-        accounts = _read_json(ACCOUNTS_PATH)
-        if member["clickup_user_id"] in accounts:
-            raise HTTPException(
-                status_code=409,
-                detail="This name already has a password. Sign in instead.",
-            )
-
-        accounts[member["clickup_user_id"]] = {
+    try:
+        member_auth.create_account(member["clickup_user_id"], {
             "name": user["name"],
             "email": user["email"],
             "salt": salt.hex(),
             "password_hash": _hash_password(body.password, salt),
             "created_at": datetime.now(tz=timezone.utc).isoformat(),
-        }
-        _write_json(ACCOUNTS_PATH, accounts)
+        })
+    except member_auth.AccountExists:
+        raise HTTPException(
+            status_code=409,
+            detail="This name already has a password. Sign in instead.",
+        )
 
-    return {"token": _new_session(member["clickup_user_id"]), "user": user}
+    return {"token": member_auth.new_session(user), "user": user}
 
 
 @router.post("/auth/login")
 def log_in(body: PasswordRequest):
     member = _find_member(body.name)
-    account = _read_json(ACCOUNTS_PATH).get(member["clickup_user_id"])
+    account = member_auth.get_account(member["clickup_user_id"])
 
     if not account:
         raise HTTPException(status_code=404, detail="Set up a password first.")
@@ -253,18 +193,13 @@ def log_in(body: PasswordRequest):
     if not hmac.compare_digest(attempt, account["password_hash"]):
         raise HTTPException(status_code=401, detail="Incorrect password.")
 
-    return {"token": _new_session(member["clickup_user_id"]), "user": _public_user(member)}
+    user = _public_user(member)
+    return {"token": member_auth.new_session(user), "user": user}
 
 
 @router.post("/auth/logout")
-def log_out(authorization: str = Header(default="")):
-    token = authorization.removeprefix("Bearer ").strip()
-
-    with _store_lock:
-        sessions = _read_json(SESSIONS_PATH)
-        if sessions.pop(token, None):
-            _write_json(SESSIONS_PATH, sessions)
-
+def log_out():
+    # Sessions are signed tokens kept by the browser; signing out drops it there
     return {"signed_out": True}
 
 

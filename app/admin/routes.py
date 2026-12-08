@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import member_auth
 from app.admin import capacity, forecast, hours
 from app.clickup import SERVERLESS, DATA_DIR, token, workspace_id
 from app.planner import db, sync
@@ -188,5 +189,8 @@ def health():
         "data_dir_writable": writable,
         "data_problem": problem,
         "serverless": SERVERLESS,
+        # "database" keeps member passwords for good; "file" on a serverless
+        # host loses them now and then (connect a database, see the README)
+        "member_accounts": member_auth.storage_kind(),
         "last_sync_at": db.get_setting("last_sync_at") if writable else None,
     }
