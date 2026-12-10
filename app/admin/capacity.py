@@ -43,14 +43,18 @@ def _hours_by_week_and_person(first_week, last_week):
     return totals
 
 
-def capacity_report(week=None):
+def capacity_report(week=None, trend_end=None):
+    """One week's capacity, plus TREND_WEEKS weeks ending at trend_end (by
+    default the chosen week), so the trend can stay put while you click
+    through the weeks in it."""
     week = week_of(week) if week else this_week()
-    first_week = add_weeks(week, -(TREND_WEEKS - 1))
-    totals = _hours_by_week_and_person(first_week, week)
+    trend_end = week_of(trend_end) if trend_end else week
+    first_week = add_weeks(trend_end, -(TREND_WEEKS - 1))
+    totals = _hours_by_week_and_person(min(first_week, week), max(trend_end, week))
     capacity = weekly_capacity()
 
     people = []
-    for person in db.query("SELECT * FROM people ORDER BY name COLLATE NOCASE"):
+    for person in db.query("SELECT * FROM people ORDER BY LOWER(name)"):
         hours, billable = totals[week].get(person["id"], [0.0, 0.0])
         if not person["in_clickup"] and not hours:
             continue
@@ -76,9 +80,15 @@ def capacity_report(week=None):
             "billable_hours": round(sum(cell[1] for cell in week_hours.values()), 2),
         })
 
-    this = trend[-1]
+    week_hours = totals.get(week, {})
+    this = {
+        "hours": round(sum(cell[0] for cell in week_hours.values()), 2),
+        "billable_hours": round(sum(cell[1] for cell in week_hours.values()), 2),
+    }
     return {
         "week": week,
+        "trend_end": trend_end,
+        "first_week_with_hours": (db.query_one("SELECT MIN(date) AS d FROM entries") or {}).get("d"),
         "billable_target_ratio": BILLABLE_TARGET,
         "totals": {
             "capacity": capacity,

@@ -29,7 +29,8 @@ def set_original(project_id, role_id, hours):
         db.execute("DELETE FROM budgets WHERE project_id = ? AND role_id = ?", (project_id, role_id))
     else:
         db.execute(
-            "INSERT OR REPLACE INTO budgets (project_id, role_id, original_hours) VALUES (?, ?, ?)",
+            "INSERT INTO budgets (project_id, role_id, original_hours) VALUES (?, ?, ?) "
+            "ON CONFLICT (project_id, role_id) DO UPDATE SET original_hours = excluded.original_hours",
             (project_id, role_id, float(hours)),
         )
 

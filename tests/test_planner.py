@@ -84,11 +84,7 @@ def fake_entries():
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("PLANNER_DB_PATH", str(tmp_path / "planner.db"))
-    from app.planner import db
-    importlib.reload(db)
-    db._initialized.clear()
+def client(planner_db, tmp_path, monkeypatch):
     # Reload every module that imported db's constants
     from app.planner import sync, actuals, baseline, budget, forecast, reports, routes
     for module in (sync, actuals, baseline, budget, forecast, reports, routes):

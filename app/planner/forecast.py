@@ -166,7 +166,8 @@ def _still_needed(project_id, settings, roles, current, actual_to_date, status):
 def apply(project_id, settings):
     result = compute(project_id, settings)
     db.execute(
-        "INSERT OR REPLACE INTO forecasts (project_id, settings, weekly, applied_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO forecasts (project_id, settings, weekly, applied_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (project_id) DO UPDATE SET settings = excluded.settings, weekly = excluded.weekly, applied_at = excluded.applied_at",
         (
             project_id,
             json.dumps(settings),
