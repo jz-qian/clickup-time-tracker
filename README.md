@@ -86,18 +86,24 @@ Notes:
 
 ## Admin pages
 
-The admin side is five tabs along the top bar. The bar also shows when ClickUp was last synced.
+The admin side is six tabs along the top bar. The bar also shows when ClickUp was last synced.
 
 - **Hours**: every hour tracked in ClickUp.
-  - Filter by date range (this week, last week, this or last month, last 30 or 90 days, this or last quarter, this or last year, all time, or custom dates), client, project, person, billable or non-billable, and a text search.
+  - Filter by date range (this week, last week, this or last month, last 30 or 90 days, this or last quarter, this or last year, all time, or custom dates), client, project, department (old-setup Spaces), person, billable or non-billable, and a text search.
   - Totals: total, billable and non-billable hours, and the billable share against the 80% target.
-  - Group the table by person, project, client or task, then open any row to break it down by a second one (for example a project's hours by person). Click a column to sort.
-  - Grouping by task shows each task's ClickUp status, due date and estimate; tick **Include tasks with no hours** to see every synced task.
+  - Group the table by person, project, client or department, then open any row to break it down by a second one (for example a project's hours by person). Click a column to sort.
+  - **Task** shows the task list: every synced ClickUp task, with or without hours, with or without an assignee.
+    - Subtasks sit under their parent task. Show or hide them all at once, or one parent at a time.
+    - Each task shows its assignees, status, due date, estimate and hours in the chosen dates. A parent also shows the hours including its subtasks.
+    - Open tasks missing an assignee, a due date or an estimate are flagged ⚑. The chips at the top count each kind; click one to list just those tasks.
+    - Show open, closed or all tasks, or only tasks with hours in the chosen dates.
+    - Time logged on no task, or on a task the sync didn't list, still shows up as its own flagged row.
   - **Export CSV** downloads what's on screen.
 - **Capacity**: the company-wide week on one bar.
   - Billable and non-billable hours fill the bar out of the week's capacity, with the 80% billable target marked.
-  - Step back through earlier weeks, and see the last 12 weeks as columns against capacity and the target.
+  - Move a week at a time with ‹ ›, jump to any week with the date picker, or click a week in the 12-week chart below to see it on the bar. The chart moves 12 weeks at a time with **Earlier** and **Later**, and shows each week's billable share of capacity.
   - The table shows each person's hours this week. Capacity is each person's hours per week (40 to start); change it there, or untick people who shouldn't count.
+- **Settings**: how each ClickUp Space is organised (see **Old and new ClickUp setup** below).
 - **Forecast**: can the team take on another project? It has an **Overview** and the three numbered planner pages.
   - **Overview** answers the question with a chart: the weekly workload before (grey) and after (blue) taking on new projects, against the capacity line and the 80% billable target. Above it, the busiest week and the weeks over capacity are compared, before and after. How the numbers are worked out is described under **How the forecast works** below.
     - **Possible new projects**: add one with a name, an optional project type, total hours, a start date and a length in weeks. Total hours and weeks start at the typical past project's size and length. Projects set up as *prospective* in Projects & Baseline with a baseline appear here too. Ticked projects are added to "after".
@@ -132,6 +138,15 @@ The admin side is five tabs along the top bar. The bar also shows when ClickUp w
   The original deadline comes from ClickUp's webhook (`taskDueDateUpdated`), or from an "Original Due Date" custom field.
 - **AI estimator**: estimates a new task's hours from similar completed tasks.
 
+### Old and new ClickUp setup
+
+The workspace has been organised two ways, and each Space follows one. Pick it per Space on the **Settings** tab; Spaces not picked use the default (new).
+
+- **Old setup**: the Space is the client, its Folders are departments, and each List sorts that department's work. Projects show as "Department › List", and the Hours tab can filter and group by department.
+- **New setup**: each Folder is a client and each List a project. Lists with no Folder, or in a Folder named "hidden", belong to the Space.
+
+Every admin page follows the choice right away. The planner treats old-setup hours as legacy hours of the Space's client, as before.
+
 ### Automatic ClickUp sync
 
 Nobody has to press a button. The backend copies people, time entries and tasks from ClickUp:
@@ -142,7 +157,12 @@ Nobody has to press a button. The backend copies people, time entries and tasks 
 
 Open admin tabs reload themselves when a sync finishes, and the archived clients summary is rebuilt after each sync. **Sync now** in the top bar is only for the impatient. The webhook needs a public address for the backend and `CLICKUP_WEBHOOK_SECRET`; on localhost, the schedule and page-open syncs cover it. If ClickUp's rate limit is hit, requests wait and retry.
 
-The synced copy, each person's hours per week, the forecast's projects and everything typed into the planner are stored in one SQLite database at `data/planner.db` (gitignored; set `PLANNER_DB_PATH` to move it, or `DATA_DIR` to move all of `data/`). ClickUp stays the source of truth: each sync replaces the copied data.
+The synced copy, each person's hours per week, roles, the forecast's projects and everything typed into the planner are stored in one database:
+
+- **Postgres** when `DATABASE_URL` (or `POSTGRES_URL`) is set, the same database member accounts use. The tables are created on first use. Use this on Vercel.
+- **SQLite** otherwise, at `data/planner.db` (gitignored; set `PLANNER_DB_PATH` to move it, or `DATA_DIR` to move all of `data/`).
+
+ClickUp stays the source of truth: each sync replaces the copied hours and tasks. If some ClickUp Lists can't be read during a sync, their tasks keep their last synced copy instead of disappearing, and the sync log says which.
 
 Notes:
 
@@ -154,15 +174,13 @@ Notes:
 
 Vercel runs the backend as a serverless function. On Vercel the app:
 
-- keeps its data in `/tmp/clickup-time-tracker`, because the rest of the disk is read-only. Set `DATA_DIR` to change this.
+- keeps its data in the Postgres database at `DATABASE_URL`. Without one it falls back to `/tmp/clickup-time-tracker`, which doesn't work well there (see below).
 - runs no background threads. Instead it syncs with ClickUp when an admin page opens and the data is stale, when the ClickUp webhook calls, or on **Sync now**.
 - doesn't rebuild the archive or AI estimator caches at startup.
 
 Set `CLICKUP_API_TOKEN` and `CLICKUP_WORKSPACE_ID` in the Vercel project's environment variables. Don't set `VITE_API_URL` there unless the API is on another host: the frontend calls `/api` by default. A `VITE_API_URL` pointing at `http://127.0.0.1:8000` makes every request fail in the browser with "failed to fetch".
 
-Team member passwords need a database on Vercel, because each request can land on a different instance with its own `/tmp`. Connect one in the Vercel project (**Storage → Create Database → Neon**, free tier), which adds `DATABASE_URL`, then redeploy. `/api/admin/health` shows `"member_accounts": "database"` once it's in use. Sign-in sessions don't need it: they're signed tokens.
-
-`/tmp` on Vercel isn't kept between cold starts. Synced ClickUp data comes back with the next sync, but anything typed in is lost now and then. That includes roles, project records, baselines, people's hours per week, possible projects and member passwords. For those to last, run the backend on a host with a persistent disk (Render, Railway, Fly.io or a small VM), or move the database to a hosted one.
+**Connect a database on Vercel.** Each request can land on a different serverless instance, each with its own `/tmp`. Without a shared database, a role saved on one instance isn't there on the next, so it seems to save and then be forgotten. Synced tasks also come and go between reloads, and member passwords are lost. Connect one in the Vercel project (**Storage → Create Database → Neon**, free tier), which adds `DATABASE_URL`, then redeploy. Member accounts, the planner and the synced ClickUp copy all use it. `/api/admin/health` shows `"planner_database": "postgres"` and `"member_accounts": "database"` once it's in use. Sign-in sessions don't need it: they're signed tokens.
 
 ## Design
 
@@ -182,7 +200,13 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-`tests/test_admin.py` drives the admin API with fake ClickUp data. It covers the sync, the hours breakdown by date range, capacity and the billable target, the history-based forecast (learning from finished projects, ongoing work, planner baselines and prospective projects), the health check, the automatic sync triggers and the archived client summary. `tests/test_planner.py` covers the three planner pages.
+`tests/test_admin.py` drives the admin API with fake ClickUp data. It covers the sync, the hours breakdown by date range, capacity and the billable target, the history-based forecast (learning from finished projects, ongoing work, planner baselines and prospective projects), the health check, the automatic sync triggers, the archived client summary, the task list (subtasks, tasks missing details, Lists that fail to sync), capacity week picking and the old and new ClickUp setup.
+
+The admin and planner tests run on SQLite. To run them on Postgres as well, point `TEST_DATABASE_URL` at a throwaway database; its `public` schema is wiped before each test:
+
+```bash
+TEST_DATABASE_URL=postgresql://localhost/clickup_test python -m pytest
+``` `tests/test_planner.py` covers the three planner pages.
 
 ## How the app fetches data
 

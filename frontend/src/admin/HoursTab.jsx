@@ -3,16 +3,18 @@ import { useAdminData } from "./adminData.js"
 import {
   BILLABLE_TARGET, DATE_RANGES, downloadCsv, fmtDate, fmtHours, fmtPct, rangeDates, ratio,
 } from "./format.js"
+import TaskTable from "./TaskTable.jsx"
 import { HoursBar, Legend, Loading, Notice, Segmented, SortHeader, Stat } from "./ui.jsx"
 
 const GROUPS = [
   { id: "person", label: "Person" },
   { id: "project", label: "Project" },
   { id: "client", label: "Client" },
+  { id: "department", label: "Department" },
   { id: "task", label: "Task" },
 ]
 // What each grouping breaks down into when a row is opened
-const DEFAULT_THEN = { person: "project", project: "person", client: "project", task: "person" }
+const DEFAULT_THEN = { person: "project", project: "person", client: "project", department: "project", task: "person" }
 
 const BILLING = [
   { id: "all", label: "All hours" },
@@ -29,6 +31,8 @@ function keyOf(row, group, people) {
       return [row.project_id, row.project, row.client]
     case "client":
       return [row.client_id, row.client, null]
+    case "department":
+      return row.department ? [`${row.client_id}|${row.department}`, row.department, row.client] : ["none", "No department", "New setup, or no folder"]
     default:
       return [row.task_id, row.task, `${row.client} › ${row.project}`]
   }
@@ -49,12 +53,11 @@ function groupRows(rows, group, people) {
 
 function sortGroups(groups, sort) {
   const value = (g) => ({
-    name: g.name.toLowerCase(),
+    name: String(g.name ?? "").toLowerCase(),
     hours: g.hours,
     billable: g.billable,
     non: g.hours - g.billable,
     pct: ratio(g.billable, g.hours) ?? -1,
-    due: g.task?.due_date || "9999",
   }[sort.key])
   const dir = sort.dir === "asc" ? 1 : -1
   return [...groups].sort((a, b) => (value(a) > value(b) ? dir : value(a) < value(b) ? -dir : 0))
@@ -66,11 +69,11 @@ function HoursTab() {
   const [clientId, setClientId] = useState("all")
   const [projectId, setProjectId] = useState("all")
   const [personId, setPersonId] = useState("all")
+  const [department, setDepartment] = useState("all")
   const [billing, setBilling] = useState("all")
   const [search, setSearch] = useState("")
   const [group, setGroup] = useState("project")
   const [then, setThen] = useState(DEFAULT_THEN.project)
-  const [showEmptyTasks, setShowEmptyTasks] = useState(false)
   const [open, setOpen] = useState(() => new Set())
   const [sort, setSort] = useState({ key: "hours", dir: "desc" })
 
@@ -82,14 +85,15 @@ function HoursTab() {
 
   const people = useMemo(() => data?.people || {}, [data])
   const allRows = useMemo(() => data?.rows || [], [data])
-  const tasksById = useMemo(() => new Map((data?.tasks || []).map((task) => [task.id, task])), [data])
 
   // Filter choices come from the hours and the synced tasks
   const choices = useMemo(() => {
     const clients = new Map()
     const projects = new Map()
+    const departments = new Set()
     ;[...allRows, ...(data?.tasks || [])].forEach((row) => {
       clients.set(row.client_id, row.client)
+      if (row.department) departments.add(row.department)
       projects.set(row.project_id, { name: row.project, clientId: row.client_id, client: row.client })
     })
     const byName = (a, b) => a[1].localeCompare(b[1])
@@ -97,6 +101,7 @@ function HoursTab() {
       clients: [...clients].sort(byName),
       projects: [...projects].map(([id, p]) => [id, p.name, p.clientId, p.client]).sort(byName),
       people: Object.entries(people).map(([id, p]) => [id, p.name]).sort(byName),
+      departments: [...departments].sort((a, b) => a.localeCompare(b)),
     }
   }, [allRows, data, people])
 
@@ -104,6 +109,7 @@ function HoursTab() {
   const matches = (row) =>
     (clientId === "all" || row.client_id === clientId) &&
     (projectId === "all" || row.project_id === projectId) &&
+    (department === "all" || row.department === department) &&
     (!needle || [row.task, row.project, row.client, people[row.person_id]?.name]
       .some((text) => text?.toLowerCase().includes(needle)))
 
@@ -118,20 +124,20 @@ function HoursTab() {
   const billable = rows.reduce((sum, row) => sum + row.billable_hours, 0)
   const billableShare = ratio(billable, total)
 
-  let groups = groupRows(rows, group, people)
-  if (group === "task") {
-    groups.forEach((g) => { g.task = tasksById.get(g.id) })
-    if (showEmptyTasks) {
-      const shown = new Set(groups.map((g) => g.id))
-      ;(data?.tasks || []).forEach((task) => {
-        const row = { ...task, task: task.name }
-        if (shown.has(task.id) || !matches(row)) return
-        if (personId !== "all" && !task.assignees.includes(personId)) return
-        groups.push({ id: task.id, name: task.name, detail: `${task.client} › ${task.project}`, hours: 0, billable: 0, rows: [], task })
-      })
-    }
-  }
-  groups = sortGroups(groups, sort)
+  const isTask = group === "task"
+  const groups = isTask ? [] : sortGroups(groupRows(rows, group, people), sort)
+
+  // The task list filters tasks by place and search itself, so it gets the
+  // hours for the chosen person and billing only
+  const taskHourRows = allRows
+    .filter((row) => personId === "all" || row.person_id === personId)
+    .map((row) => (billing === "all" ? row
+      : billing === "billable" ? { ...row, hours: row.billable_hours }
+        : { ...row, hours: row.hours - row.billable_hours, billable_hours: 0 }))
+    .filter((row) => row.hours > 0)
+  const matchesPlace = (task) =>
+    (clientId === "all" || task.client_id === clientId) && (projectId === "all" || task.project_id === projectId) &&
+    (department === "all" || task.department === department)
   const max = Math.max(0, ...groups.map((g) => g.hours))
 
   const onSort = (key) =>
@@ -149,7 +155,6 @@ function HoursTab() {
     setGroup(next)
     setThen(DEFAULT_THEN[next])
     setOpen(new Set())
-    if (sort.key === "due" && next !== "task") setSort({ key: "hours", dir: "desc" })
   }
 
   const exportCsv = () => {
@@ -167,8 +172,7 @@ function HoursTab() {
   }
 
   const rangeLabel = start ? `${fmtDate(start)} – ${fmtDate(end)}` : "All time"
-  const isTask = group === "task"
-  const columns = isTask ? 9 : 6
+  const columns = 6
 
   return (
     <>
@@ -211,6 +215,15 @@ function HoursTab() {
                 .map(([id, name, , client]) => <option key={id} value={id}>{clientId === "all" ? `${client} › ${name}` : name}</option>)}
             </select>
           </label>
+          {choices.departments.length > 0 && (
+            <label className="field">
+              <span>Department</span>
+              <select value={department} onChange={(e) => setDepartment(e.target.value)}>
+                <option value="all">All departments</option>
+                {choices.departments.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+          )}
           <label className="field">
             <span>Person</span>
             <select value={personId} onChange={(e) => setPersonId(e.target.value)}>
@@ -250,36 +263,38 @@ function HoursTab() {
         <div className="panel-header">
           <div className="toolbar">
             <span className="toolbar-label">Group by</span>
-            <Segmented options={GROUPS} value={group} onChange={changeGroup} label="Group by" />
-            <label className="toolbar-label">
+            <Segmented options={GROUPS.filter((g) => g.id !== "department" || choices.departments.length)} value={group} onChange={changeGroup} label="Group by" />
+            {!isTask && <label className="toolbar-label">
               then
               <select className="control inline" value={then} onChange={(e) => { setThen(e.target.value); setOpen(new Set()) }}>
-                {GROUPS.filter((g) => g.id !== group).map((g) => <option key={g.id} value={g.id}>{g.label.toLowerCase()}</option>)}
+                {GROUPS.filter((g) => g.id !== group && (g.id !== "department" || choices.departments.length)).map((g) => <option key={g.id} value={g.id}>{g.label.toLowerCase()}</option>)}
                 <option value="none">nothing</option>
               </select>
-            </label>
-            {isTask && (
-              <label className="checkbox small">
-                <input type="checkbox" checked={showEmptyTasks} onChange={(e) => setShowEmptyTasks(e.target.checked)} />
-                Include tasks with no hours
-              </label>
-            )}
+            </label>}
           </div>
-          <div className="toolbar">
+          {!isTask && <div className="toolbar">
             <Legend items={[{ label: "Billable", className: "swatch-billable" }, { label: "Non-billable", className: "swatch-non" }]} />
             <button type="button" className="secondary-button" onClick={exportCsv} disabled={!groups.length}>Export CSV</button>
-          </div>
+          </div>}
         </div>
 
-        {!data && !error ? <Loading what="hours" /> : (
+        {!data && !error ? <Loading what="hours" /> : isTask ? (
+          <div className="panel-body task-panel" aria-busy={loading}>
+            <TaskTable
+              tasks={data?.tasks || []}
+              hourRows={taskHourRows}
+              people={people}
+              matchesPlace={matchesPlace}
+              needle={needle}
+              personId={personId}
+            />
+          </div>
+        ) : (
           <div className="table-scroll" aria-busy={loading}>
             <table className="data-table">
               <thead>
                 <tr>
                   <SortHeader id="name" sort={sort} onSort={onSort}>{GROUPS.find((g) => g.id === group).label}</SortHeader>
-                  {isTask && <th>Status</th>}
-                  {isTask && <SortHeader id="due" sort={sort} onSort={onSort}>Due</SortHeader>}
-                  {isTask && <th className="num">Estimate</th>}
                   <SortHeader id="hours" sort={sort} onSort={onSort} numeric>Total</SortHeader>
                   <SortHeader id="billable" sort={sort} onSort={onSort} numeric>Billable</SortHeader>
                   <SortHeader id="non" sort={sort} onSort={onSort} numeric>Non-billable</SortHeader>
@@ -305,15 +320,10 @@ function HoursTab() {
                               <span className="cell-name">{g.name}</span>
                             </button>
                           ) : (
-                            <span className="expand-spacer">
-                              {g.task?.url ? <a href={g.task.url} target="_blank" rel="noreferrer">{g.name}</a> : <span className="cell-name">{g.name}</span>}
-                            </span>
+                            <span className="expand-spacer"><span className="cell-name">{g.name}</span></span>
                           )}
                           {g.detail && <span className="cell-detail">{g.detail}</span>}
                         </td>
-                        {isTask && <td>{g.task?.status ? <span className={g.task.closed ? "tag" : "tag tag-open"}>{g.task.status}</span> : "–"}</td>}
-                        {isTask && <td className={g.task && !g.task.closed && g.task.due_date && g.task.due_date < new Date().toISOString().slice(0, 10) ? "overdue" : undefined}>{fmtDate(g.task?.due_date)}</td>}
-                        {isTask && <td className="num">{fmtHours(g.task?.estimate_hours)}</td>}
                         <td className="num strong">{fmtHours(g.hours)}</td>
                         <td className="num">{fmtHours(g.billable)}</td>
                         <td className="num">{fmtHours(g.hours - g.billable)}</td>
@@ -323,7 +333,6 @@ function HoursTab() {
                       {subs.map((sub) => (
                         <tr key={`${g.id}-${sub.id}`} className="sub-row">
                           <td><span className="sub-name">{sub.name}</span>{sub.detail && group !== "client" && <span className="cell-detail">{sub.detail}</span>}</td>
-                          {isTask && <td colSpan={3} />}
                           <td className="num">{fmtHours(sub.hours)}</td>
                           <td className="num">{fmtHours(sub.billable)}</td>
                           <td className="num">{fmtHours(sub.hours - sub.billable)}</td>
@@ -339,7 +348,6 @@ function HoursTab() {
                 <tfoot>
                   <tr>
                     <td>Total · {groups.length} {GROUPS.find((g) => g.id === group).label.toLowerCase()}{groups.length === 1 ? "" : "s"}</td>
-                    {isTask && <td colSpan={3} />}
                     <td className="num">{fmtHours(total)}</td>
                     <td className="num">{fmtHours(billable)}</td>
                     <td className="num">{fmtHours(total - billable)}</td>

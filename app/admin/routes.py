@@ -73,8 +73,8 @@ def hours_breakdown(start: str | None = None, end: str | None = None):
 # --------------------------------------------------
 
 @router.get("/capacity")
-def capacity_report(week: str | None = None):
-    return capacity.capacity_report(_date_or_400(week, "week"))
+def capacity_report(week: str | None = None, trend_end: str | None = None):
+    return capacity.capacity_report(_date_or_400(week, "week"), _date_or_400(trend_end, "trend_end"))
 
 
 class PersonBody(BaseModel):
@@ -166,6 +166,64 @@ def include_planner_prospect(project_id: str, body: IncludeBody):
 # Health check, for deployments
 # --------------------------------------------------
 
+# --------------------------------------------------
+# How the ClickUp workspace is organised (old or new layout, per Space)
+# --------------------------------------------------
+
+def _layout_report():
+    settings = sync.layout_settings()
+    spaces = {}
+    for row in db.query(
+        "SELECT space_id, MAX(space_name) AS space_name, folder_id, MAX(folder_name) AS folder_name, "
+        "COUNT(DISTINCT list_id) AS lists, SUM(hours) AS hours FROM entries WHERE space_id IS NOT NULL "
+        "GROUP BY space_id, folder_id"
+    ) + db.query(
+        "SELECT space_id, MAX(space_name) AS space_name, folder_id, MAX(folder_name) AS folder_name, "
+        "COUNT(DISTINCT list_id) AS lists, 0 AS hours FROM tasks WHERE space_id IS NOT NULL "
+        "GROUP BY space_id, folder_id"
+    ):
+        space = spaces.setdefault(row["space_id"], {
+            "id": row["space_id"], "name": row["space_name"] or row["space_id"],
+            "folders": {}, "hours": 0.0,
+        })
+        space["name"] = space["name"] if space["name"] != space["id"] else (row["space_name"] or space["id"])
+        space["hours"] += row["hours"] or 0
+        folder = (row["folder_name"] or "").strip() if row["folder_id"] else ""
+        if folder and folder.lower() != sync.HIDDEN_FOLDER_NAME:
+            space["folders"][folder] = max(space["folders"].get(folder, 0), row["lists"] or 0)
+    result = []
+    for space in sorted(spaces.values(), key=lambda s: s["name"].lower()):
+        chosen = settings["spaces"].get(space["id"])
+        result.append({
+            "id": space["id"],
+            "name": space["name"],
+            "hours": round(space["hours"], 1),
+            "folders": sorted(space["folders"]),
+            "layout": chosen or settings["default"],
+            "set": chosen is not None,
+        })
+    return {"default": settings["default"], "spaces": result}
+
+
+@router.get("/layout")
+def get_layout():
+    return _layout_report()
+
+
+class LayoutBody(BaseModel):
+    default: str | None = None
+    spaces: dict[str, str] | None = None
+
+
+@router.put("/layout")
+def put_layout(body: LayoutBody):
+    try:
+        sync.save_layout_settings(body.default, body.spaces)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return _layout_report()
+
+
 @router.get("/health")
 def health():
     """What the backend can see: settings present and the data folder
@@ -182,7 +240,7 @@ def health():
         writable = False
         problem = str(error)
     return {
-        "ok": bool(token and workspace_id and writable),
+        "ok": bool(token and workspace_id and writable and (not SERVERLESS or db.engine() == "postgres")),
         "clickup_token_set": bool(token),
         "clickup_workspace_set": bool(workspace_id),
         "data_dir": str(DATA_DIR),
@@ -192,5 +250,10 @@ def health():
         # "database" keeps member passwords for good; "file" on a serverless
         # host loses them now and then (connect a database, see the README)
         "member_accounts": member_auth.storage_kind(),
+        # "postgres" is shared by every serverless instance; "sqlite" on a
+        # serverless host is one file per instance, so saved roles and
+        # synced tasks seem to come and go
+        "planner_database": db.engine(),
+        "data_kept": not SERVERLESS or db.engine() == "postgres",
         "last_sync_at": db.get_setting("last_sync_at") if writable else None,
     }

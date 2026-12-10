@@ -82,11 +82,7 @@ def fake_tasks():
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("PLANNER_DB_PATH", str(tmp_path / "planner.db"))
-    from app.planner import db
-    importlib.reload(db)
-    db._initialized.clear()
+def client(planner_db, tmp_path, monkeypatch):
     from app.planner import sync, actuals, baseline, budget, forecast as pf, reports, routes as planner_routes
     for module in (sync, actuals, baseline, budget, pf, reports, planner_routes):
         importlib.reload(module)
@@ -151,6 +147,10 @@ def test_capacity_and_billable_target(client):
     assert totals["hours"] == 37 and totals["billable_hours"] == 30
     assert len(data["trend"]) == 12 and data["trend"][-1]["hours"] == 37
     assert ok(client.get("/admin/capacity"))["totals"]["hours"] == 4
+    # A week picked inside a trend window that stays put
+    picked = ok(client.get("/admin/capacity", params={"week": monday(-1).isoformat(), "trend_end": monday(0).isoformat()}))
+    assert picked["totals"]["hours"] == 37 and picked["trend"][-1]["week"] == monday(0).isoformat()
+    assert picked["trend"][-2]["hours"] == 37 and picked["first_week_with_hours"] == monday(-30).isoformat()
 
     ok(client.put("/admin/people/2", json={"hours_per_week": 20, "counts_toward_capacity": True}))
     assert ok(client.get("/admin/capacity"))["totals"]["capacity"] == 60
@@ -293,6 +293,74 @@ def test_task_row_from_clickup():
     }, {"S": "Acme"})
     assert row["closed"] == 1 and row["due_date"] == "2026-03-02" and row["estimate_hours"] == 2
     assert row["folder_id"] is None and row["space_name"] == "Acme" and row["assignees"] == '["5"]'
+
+
+def test_old_and_new_clickup_layouts(client):
+    from app.planner import db
+    layout = ok(client.get("/admin/layout"))
+    assert layout["default"] == "new"
+    clients_space = next(s for s in layout["spaces"] if s["id"] == "S1")
+    assert clients_space["folders"] == ["Acme"] and not clients_space["set"]
+
+    week = week_range(-1)
+    rows = ok(client.get("/admin/hours", params=week))["rows"]
+    l1 = next(r for r in rows if r["project_id"] == "L1")
+    assert l1["client"] == "Acme" and l1["department"] is None and l1["project"] == "List L1"
+
+    # Old setup: the Space is the client and its Folder a department
+    layout = ok(client.put("/admin/layout", json={"spaces": {"S1": "old"}}))
+    assert next(s for s in layout["spaces"] if s["id"] == "S1")["layout"] == "old"
+    rows = ok(client.get("/admin/hours", params=week))["rows"]
+    l1 = next(r for r in rows if r["project_id"] == "L1")
+    assert (l1["client_id"], l1["client"], l1["department"], l1["project"]) == ("space:S1", "Clients", "Acme", "Acme › List L1")
+    tasks = {t["id"]: t for t in ok(client.get("/admin/hours"))["tasks"]}
+    assert tasks["t1"]["client"] == "Clients" and tasks["t1"]["department"] == "Acme"
+    # The planner gets a client for the Space
+    assert db.query_one("SELECT * FROM clients WHERE legacy_space_id = 'S1'")
+    # The internal Space keeps the default
+    assert next(r for r in rows if r["project_id"] == "L2")["client"] == "Internal"
+
+    assert client.put("/admin/layout", json={"default": "sideways"}).status_code == 400
+    ok(client.put("/admin/layout", json={"spaces": {}}))
+    rows = ok(client.get("/admin/hours", params=week))["rows"]
+    assert next(r for r in rows if r["project_id"] == "L1")["client"] == "Acme"
+
+
+def test_task_row_with_details_missing():
+    from app.planner.sync import task_row
+    # No assignee, due date, estimate, status, list or space: still a task
+    row = task_row({"id": 7, "name": "", "time_estimate": "nope", "due_date": "", "assignees": None, "status": None}, {})
+    assert row["id"] == "7" and row["name"] == "Untitled task" and row["estimate_hours"] is None
+    assert row["due_date"] is None and row["assignees"] == "[]" and row["closed"] == 0 and row["list_id"] is None
+    assert task_row({"id": "s", "parent": {"id": "p"}}, {})["parent_id"] == "p"
+
+
+def test_task_sync_keeps_lists_it_could_not_read(client, monkeypatch):
+    from app import clickup
+    from app.planner import db, sync
+    monkeypatch.setattr(clickup, "get_spaces", lambda: {"spaces": [{"id": "S1", "name": "Clients"}, {"id": "S2", "name": "Other"}]})
+    monkeypatch.setattr(clickup, "get_all_lists_in_space", lambda space_id: [{"id": f"{space_id}-L"}])
+
+    def tasks(list_id):
+        if list_id == "S2-L":
+            raise RuntimeError("ClickUp said no")
+        return [
+            {"id": "parent", "name": "Build", "list": {"id": list_id}, "space": {"id": "S1"}},
+            {"id": "child", "name": "Build part", "parent": "parent", "list": {"id": list_id}, "space": {"id": "S1"}},
+        ]
+    monkeypatch.setattr(clickup, "get_all_tasks", tasks)
+
+    rows = sync.fetch_tasks()
+    assert {r["id"] for r in rows} == {"parent", "child"} and len(sync.fetch_tasks.problems) == 1
+    # t1 and t9 (from the earlier sync) stay: S2's List couldn't be read
+    sync.store_sync(MEMBERS, fake_entries(), rows, complete_tasks=False)
+    assert {r["id"] for r in db.query("SELECT id FROM tasks")} == {"t1", "t9", "parent", "child"}
+    # The task list has every task, subtasks with their parent, no hours needed
+    tasks_out = {t["id"]: t for t in ok(client.get("/admin/hours"))["tasks"]}
+    assert tasks_out["child"]["parent_id"] == "parent" and tasks_out["t9"]["assignees"] == []
+    # A complete pull replaces them
+    sync.store_sync(MEMBERS, fake_entries(), rows)
+    assert {r["id"] for r in db.query("SELECT id FROM tasks")} == {"parent", "child"}
 
 
 def test_archived_client_summary_has_projects_and_deadlines():

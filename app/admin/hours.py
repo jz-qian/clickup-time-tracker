@@ -9,7 +9,7 @@ between "by person", "by project" and so on is instant.
 import json
 
 from app.planner import db
-from app.planner.sync import client_of, project_of
+from app.planner.sync import client_of, department_of, layout_of, project_of
 
 
 def _people():
@@ -30,7 +30,8 @@ def hour_rows(start=None, end=None):
         params.append(end)
 
     rows = db.query(
-        "SELECT person_id, task_id, task_name, list_id, list_name, folder_id, folder_name, space_id, space_name, "
+        "SELECT person_id, task_id, MAX(task_name) AS task_name, list_id, MAX(list_name) AS list_name, "
+        "folder_id, MAX(folder_name) AS folder_name, space_id, MAX(space_name) AS space_name, "
         "SUM(hours) AS hours, SUM(CASE WHEN billable = 1 THEN hours ELSE 0 END) AS billable_hours "
         f"FROM entries {'WHERE ' + ' AND '.join(where) if where else ''} "
         "GROUP BY person_id, task_id, list_id, folder_id, space_id",
@@ -44,6 +45,8 @@ def hour_rows(start=None, end=None):
         result.append({
             "client_id": client_id,
             "client": client,
+            "department": department_of(row),
+            "layout": layout_of(row),
             "project_id": project_id,
             "project": project,
             "task_id": row["task_id"] or "none",
@@ -73,6 +76,8 @@ def task_list():
             "url": row["url"],
             "client_id": client_id,
             "client": client,
+            "department": department_of(row),
+            "layout": layout_of(row),
             "project_id": project_id,
             "project": project,
         })

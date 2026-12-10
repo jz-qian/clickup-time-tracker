@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import AppBar from "./AppBar.jsx"
 import AiEstimator from "./AiEstimator.jsx"
 import ArchiveTab from "./admin/ArchiveTab.jsx"
+import SettingsTab from "./admin/SettingsTab.jsx"
 import CapacityTab from "./admin/CapacityTab.jsx"
 import ForecastTab from "./admin/ForecastTab.jsx"
 import HoursTab from "./admin/HoursTab.jsx"
@@ -16,6 +17,7 @@ const TABS = [
   { id: "forecast", label: "Forecast" },
   { id: "archive", label: "Archived clients" },
   { id: "ai", label: "AI estimator" },
+  { id: "settings", label: "Settings" },
 ]
 const TAB_STORAGE_KEY = "clickup-time-tracker-admin-tab"
 
@@ -128,6 +130,7 @@ function AdminApp({ onSignOut }) {
           {activeTab === "capacity" && <CapacityTab />}
           {activeTab === "forecast" && <ForecastTab />}
           {activeTab === "archive" && <ArchiveTab />}
+          {activeTab === "settings" && <SettingsTab />}
           {/* Kept mounted so the key and estimates survive switching tabs */}
           <div hidden={activeTab !== "ai"}>
             <AiEstimator />

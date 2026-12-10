@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 import json
-import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -24,9 +23,9 @@ def user_errors():
         yield
     except (ValueError, baseline.BaselineError, forecast.ForecastError, reports.ReportError) as error:
         raise HTTPException(status_code=400, detail=str(error))
-    except sqlite3.IntegrityError as error:
+    except db.IntegrityErrors as error:
         message = str(error)
-        if "UNIQUE" in message:
+        if "UNIQUE" in message.upper():
             message = "That name or number is already used."
         raise HTTPException(status_code=400, detail=message)
 
@@ -298,7 +297,8 @@ class TeamRoleBody(BaseModel):
 @router.put("/legacy-teams/{list_id}")
 def map_legacy_team(list_id: str, body: TeamRoleBody):
     db.execute(
-        "INSERT OR REPLACE INTO legacy_team_roles (list_id, list_name, role_id) VALUES (?, ?, ?)",
+        "INSERT INTO legacy_team_roles (list_id, list_name, role_id) VALUES (?, ?, ?) "
+        "ON CONFLICT (list_id) DO UPDATE SET list_name = excluded.list_name, role_id = excluded.role_id",
         (list_id, body.list_name, body.role_id),
     )
     return {"updated": list_id}

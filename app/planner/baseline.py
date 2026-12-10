@@ -321,7 +321,8 @@ def save(project_id, plan, mode="all"):
         else:
             connection.execute("DELETE FROM baselines WHERE project_id = ?", (project_id,))
         connection.executemany(
-            "INSERT OR REPLACE INTO baselines (project_id, role_id, week, hours) VALUES (?, ?, ?, ?)",
+            "INSERT INTO baselines (project_id, role_id, week, hours) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (project_id, role_id, week) DO UPDATE SET hours = excluded.hours",
             [
                 (project_id, int(role_id), week, float(hours))
                 for role_id, weeks in plan.items()
@@ -336,7 +337,8 @@ def set_week(project_id, role_id, week, hours):
     with db.transaction() as connection:
         if hours:
             connection.execute(
-                "INSERT OR REPLACE INTO baselines (project_id, role_id, week, hours) VALUES (?, ?, ?, ?)",
+                "INSERT INTO baselines (project_id, role_id, week, hours) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (project_id, role_id, week) DO UPDATE SET hours = excluded.hours",
                 (project_id, role_id, week, round(float(hours), 2)),
             )
         else:

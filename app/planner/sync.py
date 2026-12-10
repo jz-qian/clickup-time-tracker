@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import threading
+import time
 
 from app import clickup
 from app.planner import db
@@ -71,38 +72,112 @@ def log(message):
 
 
 # --------------------------------------------------
-# Where hours belong in ClickUp terms: a client and a project (List)
+# Where hours belong in ClickUp terms: a client, a project, a department
 # --------------------------------------------------
 
+# Two ways the workspace has been organised. Each Space follows one:
+#   old: the Space is the client, its Folders are departments, and each
+#        List sorts that department's work.
+#   new: each Folder is a client and each List a project; lists with no
+#        folder (or in the "hidden" folder) belong to the Space.
+LAYOUTS = ("old", "new")
+DEFAULT_LAYOUT = "new"
+_layout_cache = {"at": 0.0, "version": None, "value": None}
+LAYOUT_CACHE_SECONDS = 30
+
+
+def layout_settings():
+    """{"default": "old"|"new", "spaces": {space_id: "old"|"new"}}"""
+    now = time.monotonic()
+    cached = _layout_cache["value"]
+    if cached is not None and _layout_cache["version"] == db._version and now - _layout_cache["at"] < LAYOUT_CACHE_SECONDS:
+        return cached
+    value = {
+        "default": db.get_setting("default_layout", DEFAULT_LAYOUT),
+        "spaces": db.get_setting("space_layouts", {}) or {},
+    }
+    _layout_cache.update(at=now, version=db._version, value=value)
+    return value
+
+
+def save_layout_settings(default=None, spaces=None):
+    if default is not None:
+        if default not in LAYOUTS:
+            raise ValueError("Layout must be 'old' or 'new'.")
+        db.set_setting("default_layout", default)
+    if spaces is not None:
+        if any(value not in LAYOUTS for value in spaces.values()):
+            raise ValueError("Layout must be 'old' or 'new'.")
+        db.set_setting("space_layouts", {str(k): v for k, v in spaces.items()})
+    _layout_cache["value"] = None
+    # Clients for the new reading of the workspace
+    with db.transaction() as connection:
+        rows = [
+            (None,) * 7 + (r["folder_id"], r["folder_name"], r["space_id"], r["space_name"])
+            for r in connection.execute(
+                "SELECT DISTINCT folder_id, folder_name, space_id, space_name FROM entries"
+            ).fetchall()
+        ]
+        _ensure_clients(connection, rows)
+    return layout_settings()
+
+
+def layout_of(row):
+    settings = layout_settings()
+    return settings["spaces"].get(str(row.get("space_id") or ""), settings["default"])
+
+
+def _real_folder(row):
+    name = (row.get("folder_name") or "").strip()
+    return bool(row.get("folder_id")) and name.lower() != HIDDEN_FOLDER_NAME
+
+
 def client_of(row):
-    """A client is the ClickUp Folder, or the Space for folderless lists."""
-    folder_name = (row.get("folder_name") or "").strip()
-    if row.get("folder_id") and folder_name.lower() != HIDDEN_FOLDER_NAME:
-        return f"folder:{row['folder_id']}", folder_name
+    """Old layout: the Space. New: the Folder, or the Space for folderless lists."""
+    if layout_of(row) == "new" and _real_folder(row):
+        return f"folder:{row['folder_id']}", row["folder_name"].strip()
     if row.get("space_id"):
         return f"space:{row['space_id']}", row.get("space_name") or "Unknown space"
     return "none", "No client"
 
 
+def department_of(row):
+    """Old layout only: the Folder is a department."""
+    if layout_of(row) == "old" and _real_folder(row):
+        return row["folder_name"].strip()
+    return None
+
+
 def project_of(row):
-    """A project is the ClickUp List the time or task is in."""
-    if row.get("list_id"):
-        return row["list_id"], row.get("list_name") or "Unnamed list"
-    return "none", "No project"
+    """A project is the ClickUp List; in the old layout it's shown with its
+    department, since each department sorts its work its own way."""
+    if not row.get("list_id"):
+        return "none", "No project"
+    name = row.get("list_name") or "Unnamed list"
+    department = department_of(row)
+    return row["list_id"], f"{department} › {name}" if department else name
 
 
 def _ms_date(value):
     if value in (None, ""):
         return None
-    return datetime.fromtimestamp(int(value) / 1000).date().isoformat()
+    try:
+        return datetime.fromtimestamp(int(value) / 1000).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def task_row(task, space_names):
     folder = task.get("folder") or {}
     space_id = str((task.get("space") or {}).get("id") or "") or None
-    status = task.get("status") or {}
+    status = task.get("status") if isinstance(task.get("status"), dict) else {"status": task.get("status")}
     parent = task.get("parent")
-    estimate = task.get("time_estimate")
+    if isinstance(parent, dict):
+        parent = parent.get("id")
+    try:
+        estimate = int(task.get("time_estimate") or 0)
+    except (TypeError, ValueError):
+        estimate = 0
 
     return {
         "id": str(task["id"]),
@@ -111,8 +186,8 @@ def task_row(task, space_names):
         "status": status.get("status"),
         "closed": 1 if status.get("type") == "closed" or task.get("date_done") or task.get("date_closed") else 0,
         "due_date": _ms_date(task.get("due_date")),
-        "estimate_hours": round(int(estimate) / clickup.MS_PER_HOUR, 2) if estimate else None,
-        "assignees": json.dumps([str(a.get("id")) for a in task.get("assignees") or [] if a.get("id")]),
+        "estimate_hours": round(estimate / clickup.MS_PER_HOUR, 2) if estimate > 0 else None,
+        "assignees": json.dumps([str(a.get("id")) for a in task.get("assignees") or [] if isinstance(a, dict) and a.get("id")]),
         "url": task.get("url"),
         "list_id": str((task.get("list") or {}).get("id") or "") or None,
         "list_name": (task.get("list") or {}).get("name"),
@@ -124,21 +199,57 @@ def task_row(task, space_names):
 
 
 def fetch_tasks():
-    """Every task (open and closed) in the workspace's active spaces."""
+    """
+    Every task (open and closed, subtasks included) in the workspace's
+    active spaces, with or without assignees, due dates or hours. One List
+    or task ClickUp can't give us doesn't stop the rest: they're counted in
+    `fetch_tasks.problems` and logged.
+    """
     spaces = clickup.get_spaces().get("spaces", [])
     space_names = {str(space["id"]): space.get("name") for space in spaces}
+    problems = []
+
+    def lists_in(space):
+        try:
+            return clickup.get_all_lists_in_space(space["id"])
+        except Exception as error:
+            problems.append(f"space {space.get('name') or space['id']}: {error}")
+            return []
+
+    def tasks_in(lst):
+        try:
+            return clickup.get_all_tasks(lst["id"])
+        except Exception as error:
+            problems.append(f"list {lst.get('name') or lst['id']}: {error}")
+            return []
 
     with ThreadPoolExecutor(clickup.MAX_PARALLEL_REQUESTS) as pool:
-        lists = [lst for batch in pool.map(lambda s: clickup.get_all_lists_in_space(s["id"]), spaces) for lst in batch]
+        lists = [lst for batch in pool.map(lists_in, spaces) for lst in batch]
     with ThreadPoolExecutor(clickup.MAX_PARALLEL_REQUESTS) as pool:
-        tasks = [task for batch in pool.map(lambda lst: clickup.get_all_tasks(lst["id"]), lists) for task in batch]
+        tasks = [task for batch in pool.map(tasks_in, lists) for task in batch]
 
-    return [task_row(task, space_names) for task in tasks]
+    rows = {}
+    for task in tasks:
+        try:
+            row = task_row(task, space_names)
+        except Exception as error:
+            problems.append(f"task {task.get('id')}: {error}")
+            continue
+        rows[row["id"]] = row
+    fetch_tasks.problems = problems
+    if problems:
+        logger.warning("Task sync skipped %d item(s): %s", len(problems), "; ".join(problems[:5]))
+    return list(rows.values())
+
+
+fetch_tasks.problems = []
 
 
 def is_new_layout(entry):
-    """Folders are clients in the new layout; folderless lists are legacy."""
-    return bool(entry.get("folder_id")) and (entry.get("folder_name") or "").lower() != HIDDEN_FOLDER_NAME
+    """In a new-layout Space, a List in a Folder belongs to that Folder's
+    client. Everything else (old-layout Spaces, folderless lists) is legacy:
+    its client is the Space."""
+    return layout_of(entry) == "new" and _real_folder(entry)
 
 
 def _entry_row(entry):
@@ -167,8 +278,10 @@ def _entry_row(entry):
     )
 
 
-def store_sync(members, raw_entries, task_rows=None):
+def store_sync(members, raw_entries, task_rows=None, complete_tasks=True):
     """Write one sync's results; task_rows None keeps the stored tasks.
+    With complete_tasks False (some Lists couldn't be read) the tasks are
+    updated and added, but none are removed.
     Split out so tests can feed it fake data."""
     rows = [row for row in (_entry_row(entry) for entry in raw_entries) if row]
 
@@ -197,7 +310,7 @@ def store_sync(members, raw_entries, task_rows=None):
             if person_id and person_id not in seen and person_id not in known:
                 # They don't count toward capacity
                 connection.execute(
-                    "INSERT OR IGNORE INTO people (id, name, in_clickup, counts_toward_capacity) VALUES (?, ?, 0, 0)",
+                    "INSERT INTO people (id, name, in_clickup, counts_toward_capacity) VALUES (?, ?, 0, 0) ON CONFLICT DO NOTHING",
                     (person_id, f"Former member {person_id}"),
                 )
                 seen.add(person_id)
@@ -208,40 +321,47 @@ def store_sync(members, raw_entries, task_rows=None):
 
         connection.execute("DELETE FROM entries")
         connection.executemany(
-            "INSERT OR REPLACE INTO entries (id, person_id, date, hours, billable, list_id, list_name, "
+            "INSERT INTO entries (id, person_id, date, hours, billable, list_id, list_name, "
             "folder_id, folder_name, space_id, space_name, task_id, task_name) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             rows,
         )
 
-        # A client per Folder (new layout) and per legacy Space
-        for row in rows:
-            entry = {"folder_id": row[7], "folder_name": row[8], "space_id": row[9]}
-            if is_new_layout(entry):
-                connection.execute(
-                    "INSERT OR IGNORE INTO clients (id, name, folder_id) VALUES (?, ?, ?)",
-                    (f"folder:{row[7]}", row[8] or row[7], row[7]),
-                )
-            elif row[9]:
-                linked = connection.execute(
-                    "SELECT 1 FROM clients WHERE legacy_space_id = ?", (row[9],)
-                ).fetchone()
-                if not linked:
-                    connection.execute(
-                        "INSERT OR IGNORE INTO clients (id, name, legacy_space_id) VALUES (?, ?, ?)",
-                        (f"space:{row[9]}", row[10] or row[9], row[9]),
-                    )
+        _ensure_clients(connection, rows)
 
         if task_rows is not None:
-            connection.execute("DELETE FROM tasks")
+            if complete_tasks:
+                connection.execute("DELETE FROM tasks")
             if task_rows:
                 columns = list(task_rows[0])
+                updates = ", ".join(f"{column} = excluded.{column}" for column in columns if column != "id")
                 connection.executemany(
-                    f"INSERT OR REPLACE INTO tasks ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                    f"INSERT INTO tasks ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))}) "
+                    f"ON CONFLICT (id) DO UPDATE SET {updates}",
                     [tuple(row[column] for column in columns) for row in task_rows],
                 )
 
     return {"entries": len(rows), "people": len(seen), "tasks": None if task_rows is None else len(task_rows)}
+
+
+def _ensure_clients(connection, rows):
+    """A client record per new-layout Folder and per legacy Space."""
+    for row in rows:
+        entry = {"folder_id": row[7], "folder_name": row[8], "space_id": row[9]}
+        if is_new_layout(entry):
+            connection.execute(
+                "INSERT INTO clients (id, name, folder_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                (f"folder:{row[7]}", row[8] or row[7], row[7]),
+            )
+        elif row[9]:
+            linked = connection.execute(
+                "SELECT 1 FROM clients WHERE legacy_space_id = ?", (row[9],)
+            ).fetchone()
+            if not linked:
+                connection.execute(
+                    "INSERT INTO clients (id, name, legacy_space_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                    (f"space:{row[9]}", row[10] or row[9], row[9]),
+                )
 
 
 def run_sync():
@@ -262,11 +382,14 @@ def run_sync():
             logger.exception("Could not sync ClickUp tasks")
             task_rows, task_error = None, error
 
-        counts = store_sync(members, raw_entries, task_rows)
+        skipped = list(fetch_tasks.problems) if task_rows is not None else []
+        counts = store_sync(members, raw_entries, task_rows, complete_tasks=not skipped)
         db.set_setting("last_sync_at", datetime.now().isoformat(timespec="seconds"))
 
         message = f"Synced {counts['entries']} time entries for {counts['people']} people"
         message += f" and {counts['tasks']} tasks." if task_error is None else f"; tasks failed ({task_error})."
+        if skipped:
+            message += f" {len(skipped)} ClickUp List(s) or task(s) couldn't be read, so their last synced copy was kept ({skipped[0]})."
         messages = [message]
         for hook in after_sync_hooks:
             try:

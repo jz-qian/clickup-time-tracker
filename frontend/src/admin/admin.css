@@ -586,6 +586,20 @@ td > .tag:first-child {
   flex: 1;
   flex-direction: column-reverse;
   height: 100%;
+  padding: 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+
+.trend-col:hover {
+  background: var(--surface-muted);
+}
+
+.trend-col.selected {
+  background: var(--accent-soft);
+  border-bottom-color: var(--accent);
 }
 
 .trend-billable {
@@ -621,10 +635,28 @@ td > .tag:first-child {
   font-size: var(--text-xs);
 }
 
-.trend-axis span {
+.trend-axis button {
+  display: flex;
   flex: 1;
-  text-align: center;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.trend-axis button.selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.week-nav input[type="date"] {
+  width: auto;
 }
 
 /* Forecast */
@@ -847,4 +879,124 @@ td > .tag:first-child {
   display: flex;
   width: fit-content;
   max-width: 100%;
+}
+
+/* Task list: subtasks under their parent, flags for missing details */
+.task-panel {
+  padding-top: var(--space-3);
+}
+
+.task-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.flag-chip {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.flag-chip b {
+  margin-left: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.flag-chip.warn b {
+  color: var(--warning);
+}
+
+.flag-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.task-flags-note {
+  margin-left: auto;
+}
+
+.task-toolbar {
+  margin-bottom: var(--space-3);
+}
+
+.task-toolbar .secondary-button {
+  margin-left: auto;
+}
+
+.task-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.caret-button,
+.caret-space {
+  flex: 0 0 18px;
+  width: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: center;
+}
+
+.caret-button {
+  cursor: pointer;
+}
+
+.caret-space {
+  color: var(--text-subtle);
+}
+
+.flag {
+  display: inline-block;
+  margin: 0 var(--space-1) 2px 0;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.task-table tr.row-flagged td:first-child {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.data-table tr.row-muted td {
+  color: var(--text-subtle);
+}
+
+.trend-axis .trend-good {
+  color: var(--success);
+}
+
+/* Settings: old and new ClickUp setup */
+.layout-explain {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.layout-explain p {
+  margin: 0 0 var(--space-1);
+}
+
+.task-table td:nth-child(4) {
+  white-space: nowrap;
+}
+
+.trend-note {
+  margin: var(--space-3) 0 0;
 }

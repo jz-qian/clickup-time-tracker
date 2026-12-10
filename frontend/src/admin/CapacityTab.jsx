@@ -79,7 +79,9 @@ function PersonSettings({ person, onSaved }) {
   )
 }
 
-function TrendChart({ trend, capacity, targetRatio }) {
+// Twelve weeks side by side. Click a week to see it above; the arrows
+// move the whole window.
+function TrendChart({ trend, capacity, targetRatio, selected, onSelect }) {
   const max = Math.max(capacity, ...trend.map((w) => w.hours), 1)
   const h = (value) => `${(value / max) * 100}%`
   return (
@@ -88,19 +90,26 @@ function TrendChart({ trend, capacity, targetRatio }) {
         {capacity > 0 && <span className="trend-line full" style={{ bottom: h(capacity) }} title={`Capacity ${fmtHours(capacity)}`} />}
         {capacity > 0 && <span className="trend-line target" style={{ bottom: h(capacity * targetRatio) }} title={`Billable target ${fmtHours(capacity * targetRatio)}`} />}
         {trend.map((week) => (
-          <div
+          <button
+            type="button"
             key={week.week}
-            className="trend-col"
-            title={`Week of ${fmtDate(week.week, { short: true })}: ${fmtHours(week.hours)} logged, ${fmtHours(week.billable_hours)} billable (${fmtPct(ratio(week.billable_hours, capacity))} of capacity)`}
+            className={week.week === selected ? "trend-col selected" : "trend-col"}
+            aria-pressed={week.week === selected}
+            aria-label={`Week of ${fmtDate(week.week)}: ${fmtHours(week.hours)} logged, ${fmtHours(week.billable_hours)} billable`}
+            title={`Week of ${fmtDate(week.week, { short: true })}: ${fmtHours(week.hours)} logged, ${fmtHours(week.billable_hours)} billable (${fmtPct(ratio(week.billable_hours, capacity))} of capacity). Click to see this week.`}
+            onClick={() => onSelect(week.week)}
           >
-            <span className="trend-non" style={{ height: h(week.hours - week.billable_hours) }} />
             <span className="trend-billable" style={{ height: h(week.billable_hours) }} />
-          </div>
+            <span className="trend-non" style={{ height: h(week.hours - week.billable_hours) }} />
+          </button>
         ))}
       </div>
       <div className="trend-axis">
-        {trend.map((week, i) => (
-          <span key={week.week}>{i % 2 === trend.length % 2 ? "" : fmtDate(week.week, { short: true })}</span>
+        {trend.map((week) => (
+          <button type="button" key={week.week} className={week.week === selected ? "selected" : undefined} onClick={() => onSelect(week.week)}>
+            <span>{fmtDate(week.week, { short: true })}</span>
+            <span className={ratio(week.billable_hours, capacity) >= targetRatio ? "trend-good" : undefined}>{capacity ? fmtPct(ratio(week.billable_hours, capacity)) : ""}</span>
+          </button>
         ))}
       </div>
     </div>
@@ -110,9 +119,26 @@ function TrendChart({ trend, capacity, targetRatio }) {
 function CapacityTab() {
   const thisWeek = isoDate(mondayOf(new Date()))
   const [week, setWeek] = useState(thisWeek)
-  const { data, error, reload } = useAdminData(`/capacity?week=${week}`)
+  const [trendEnd, setTrendEnd] = useState(thisWeek)
+  const { data, error, reload } = useAdminData(`/capacity?week=${week}&trend_end=${trendEnd}`)
 
-  const moveWeek = (weeks) => setWeek(isoDate(addDays(parseISO(week), weeks * 7)))
+  const shift = (iso, weeks) => isoDate(addDays(parseISO(iso), weeks * 7))
+  const firstInTrend = shift(trendEnd, -11)
+  // Pick a week; move the 12-week window only if it falls outside it
+  const goTo = (next) => {
+    const monday = isoDate(mondayOf(parseISO(next)))
+    const capped = monday > thisWeek ? thisWeek : monday
+    setWeek(capped)
+    if (capped > trendEnd) setTrendEnd(capped)
+    else if (capped < firstInTrend) setTrendEnd(shift(capped, 11) > thisWeek ? thisWeek : shift(capped, 11))
+  }
+  const moveWeek = (weeks) => goTo(shift(week, weeks))
+  const moveTrend = (weeks) => {
+    const end = shift(trendEnd, weeks) > thisWeek ? thisWeek : shift(trendEnd, weeks)
+    setTrendEnd(end)
+    // Keep the chosen week inside the window
+    if (week > end || week < shift(end, -11)) setWeek(end)
+  }
 
   if (!data) return error ? <Notice error={error} /> : <Loading what="capacity" />
 
@@ -127,11 +153,23 @@ function CapacityTab() {
       <section className="panel">
         <div className="panel-header">
           <h2>Company capacity</h2>
-          <div className="toolbar">
-            <button type="button" className="icon-button" aria-label="Previous week" onClick={() => moveWeek(-1)}>‹</button>
-            <span className="week-label">Week of {fmtDate(week)}</span>
-            <button type="button" className="icon-button" aria-label="Next week" onClick={() => moveWeek(1)} disabled={week >= thisWeek}>›</button>
-            {week !== thisWeek && <button type="button" className="secondary-button" onClick={() => setWeek(thisWeek)}>This week</button>}
+          <div className="toolbar week-nav">
+            <button type="button" className="icon-button" aria-label="Previous week" title="Previous week" onClick={() => moveWeek(-1)}>‹</button>
+            <span className="week-label">Week of {fmtDate(week)}{week === thisWeek && <span className="muted"> (this week)</span>}</span>
+            <button type="button" className="icon-button" aria-label="Next week" title="Next week" onClick={() => moveWeek(1)} disabled={week >= thisWeek}>›</button>
+            <label className="toolbar-label">
+              Jump to
+              <input
+                className="control inline"
+                type="date"
+                aria-label="Jump to the week of a date"
+                value={week}
+                max={isoDate(addDays(parseISO(thisWeek), 6))}
+                min={data.first_week_with_hours || undefined}
+                onChange={(e) => e.target.value && goTo(e.target.value)}
+              />
+            </label>
+            {week !== thisWeek && <button type="button" className="secondary-button" onClick={() => goTo(thisWeek)}>This week</button>}
           </div>
         </div>
         <div className="panel-body">
@@ -168,11 +206,16 @@ function CapacityTab() {
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Last 12 weeks</h2>
-          <span className="muted small">Capacity uses today's hours per week</span>
+          <h2>{fmtDate(trend[0].week, { short: true })} – {fmtDate(trend[trend.length - 1].week, { short: true })}</h2>
+          <div className="toolbar">
+            <span className="muted small">Click a week to see it above · % is billable hours of capacity</span>
+            <button type="button" className="secondary-button" onClick={() => moveTrend(-12)}>‹ Earlier 12 weeks</button>
+            <button type="button" className="secondary-button" onClick={() => moveTrend(12)} disabled={trendEnd >= thisWeek}>Later 12 weeks ›</button>
+          </div>
         </div>
         <div className="panel-body">
-          <TrendChart trend={trend} capacity={totals.capacity} targetRatio={targetRatio} />
+          <TrendChart trend={trend} capacity={totals.capacity} targetRatio={targetRatio} selected={week} onSelect={goTo} />
+          <p className="muted small trend-note">Capacity uses today's hours per week.</p>
         </div>
       </section>
 
@@ -191,7 +234,7 @@ function CapacityTab() {
                 <th className="num">Logged</th>
                 <th className="num">Billable</th>
                 <th className="num">Used</th>
-                <th className="bar-col">This week</th>
+                <th className="bar-col">Week of {fmtDate(week, { short: true })}</th>
               </tr>
             </thead>
             <tbody>
